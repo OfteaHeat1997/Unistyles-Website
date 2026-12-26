@@ -4,6 +4,7 @@ import { useHomepage, useCategories, useBrands } from '../hooks/useProducts'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 import HeroSlider from '../components/HeroSlider'
 import NewReleasesCarousel from '../components/NewReleasesCarousel'
+import ProductImage from '../components/ProductImage'
 
 // Category tile configuration - CORRECT product images for each category
 const categoryConfig = {
@@ -13,7 +14,7 @@ const categoryConfig = {
   perfume: { image: '/images/cat-perfume.jpg', label: 'Perfumes' },
   cremas: { image: '/images/cat-skincare.jpg', label: 'Creams' },
   bloqueador: { image: '/images/Total Block 140g.png', label: 'Sunscreen' },
-  desodorantes: { image: '/images/deodorante corri rose.jpg', label: 'Personal Care' },
+  desodorantes: { image: '/images/cat-desodorantes.jpg', label: 'Personal Care' },
   'limpieza-facial': { image: '/images/Agua Micelar 2 en 1 lbel.jpg', label: 'Facial Care' },
   accesorios: { image: '/images/cat-accesorios.jpg', label: 'Accessories' }
 }
@@ -62,6 +63,7 @@ function Home() {
       const carouselSource = (homepageData.newArrivals?.length > 0 ? homepageData.newArrivals : homepageData.featuredProducts) || []
       const carouselItems = carouselSource.slice(0, 7).map(product => ({
         id: product.id,
+        slug: product.slug,
         name: product.name,
         subtitle: product.brand?.name || product.categoryName || 'Premium Collection',
         image: product.image,
@@ -82,11 +84,15 @@ function Home() {
   // Get display categories (from API or use default config)
   const displayCategories = useMemo(() => {
     if (categories && categories.length > 0) {
-      return categories.slice(0, 8).map(cat => ({
-        slug: cat.slug,
-        name: categoryConfig[cat.slug]?.label || cat.name,
-        image: cat.image || categoryConfig[cat.slug]?.image || '/images/photo-pending.svg'
-      }))
+      return categories.slice(0, 8).map(cat => {
+        const slug = cat.slug === 'colonias' ? 'perfume' : cat.slug
+        return {
+          slug,
+          name: categoryConfig[slug]?.label || cat.name,
+          image: cat.image,
+          legacyImage: categoryConfig[slug]?.image
+        }
+      })
     }
     // Fallback to config-based categories (first 8)
     return Object.entries(categoryConfig).slice(0, 8).map(([slug, config]) => ({
@@ -102,7 +108,8 @@ function Home() {
       return brands.filter(b => b.featured !== false).slice(0, 5).map(brand => ({
         name: brand.name,
         category: brandConfig[brand.name]?.category || brand.description || 'Premium Products',
-        logo: brandConfig[brand.name]?.logo || '/images/photo-pending.svg',
+        image: brand.logo,
+        legacyImage: brandConfig[brand.name]?.logo,
         link: brandConfig[brand.name]?.link || '/'
       }))
     }
@@ -110,7 +117,7 @@ function Home() {
     return Object.entries(brandConfig).map(([name, config]) => ({
       name,
       category: config.category,
-      logo: config.logo,
+      image: config.logo,
       link: config.link
     }))
   }, [brands])
@@ -130,7 +137,7 @@ function Home() {
           <div className="shop-category-grid">
             {displayCategories.map((category) => (
               <Link to={`/${category.slug}`} className="shop-category-card" key={category.slug}>
-                <img src={category.image} alt={category.name} loading="lazy" />
+                <ProductImage product={category} artworkFallback={category.legacyImage} alt={category.name} loading="lazy" />
                 <span className="shop-category-name">{category.name}</span>
               </Link>
             ))}
@@ -149,7 +156,7 @@ function Home() {
             {newArrivals.map((product) => (
               <Link to={`/product/${product.id}`} className="product-tile" key={product.id}>
                 <div className="product-image">
-                  <img src={product.image} alt={product.name} />
+                  <ProductImage product={product} alt={product.name} />
                   {product.badge && (
                     <span className="product-badge">{product.badge}</span>
                   )}
@@ -191,7 +198,7 @@ function Home() {
             {bestsellers.map((product) => (
               <Link to={`/product/${product.id}`} className="product-tile" key={product.id}>
                 <div className="product-image">
-                  <img src={product.image} alt={product.name} />
+                  <ProductImage product={product} alt={product.name} />
                   {product.badge && (
                     <span className="product-badge bestseller">{product.badge}</span>
                   )}
@@ -274,7 +281,7 @@ function Home() {
             {displayBrands.map((brand) => (
               <Link to={brand.link} className="brand-logo-card" key={brand.name}>
                 <div className="brand-logo-wrapper">
-                  <img src={brand.logo} alt={brand.name} loading="lazy" />
+                  <ProductImage product={brand} artworkFallback={brand.legacyImage} alt={brand.name} loading="lazy" />
                 </div>
                 <span className="brand-category-label">{brand.category}</span>
               </Link>

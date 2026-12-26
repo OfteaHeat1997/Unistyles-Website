@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
+import ProductImage from './ProductImage'
 
 function NewReleasesCarousel({ products }) {
   const [currentIndex, setCurrentIndex] = useState(0)
@@ -151,10 +152,12 @@ function NewReleasesCarousel({ products }) {
               }}
             >
               {/* Background Image */}
-              <div style={{
+              <ProductImage product={item} alt="" style={{
                 position: 'absolute',
                 inset: 0,
-                background: `url(${item.image}) center/cover no-repeat`
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover'
               }} />
 
               {/* Top Badges */}

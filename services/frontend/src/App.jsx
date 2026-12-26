@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
 import ErrorBoundary from './components/ErrorBoundary'
@@ -42,6 +42,11 @@ function PageLoader() {
   )
 }
 
+function FragranceRedirect() {
+  const { search, hash } = useLocation()
+  return <Navigate to={{ pathname: '/perfume', search, hash }} replace />
+}
+
 function App() {
   return (
     <ErrorBoundary>
@@ -54,6 +59,7 @@ function App() {
           <Route path="panties" element={<Category category="panties" />} />
           <Route path="shapewear" element={<Category category="shapewear" />} />
           <Route path="perfume" element={<Perfume />} />
+          <Route path="colonias" element={<FragranceRedirect />} />
           <Route path="cremas" element={<Skincare />} />
           <Route path="bloqueador" element={<Sunscreen />} />
           <Route path="desodorantes" element={<PersonalCare />} />

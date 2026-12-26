@@ -22,7 +22,9 @@ function QuickViewModal({ product, isOpen, onClose }) {
 
   if (!isOpen || !product) return null
 
+  const soldOut = product.inStock === false
   const handleAddToCart = () => {
+    if (soldOut) return
     cartStore.addItem(product, quantity, selectedSize, selectedColor)
     onClose()
   }
@@ -119,16 +121,16 @@ function QuickViewModal({ product, isOpen, onClose }) {
             <div className="quickview-option">
               <label>Quantity</label>
               <div className="quickview-quantity">
-                <button onClick={() => setQuantity(Math.max(1, quantity - 1))}>-</button>
+                <button disabled={soldOut} onClick={() => setQuantity(Math.max(1, quantity - 1))}>-</button>
                 <span>{quantity}</span>
-                <button onClick={() => setQuantity(quantity + 1)}>+</button>
+                <button disabled={soldOut} onClick={() => setQuantity(quantity + 1)}>+</button>
               </div>
             </div>
 
             {/* Actions */}
             <div className="quickview-actions">
-              <button className="btn-add-cart" onClick={handleAddToCart}>
-                Add to Cart
+              <button className="btn-add-cart" disabled={soldOut} onClick={handleAddToCart}>
+                {soldOut ? 'Out of Stock' : 'Add to Cart'}
               </button>
               <a href={whatsappUrl} className="btn-whatsapp" target="_blank" rel="noopener noreferrer">
                 <i className="fab fa-whatsapp"></i>

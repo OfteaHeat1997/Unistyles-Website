@@ -1,5 +1,8 @@
+import BraGallery from '../components/BraGallery'
+import { getBraViews, initialBraVariant } from '../utils/braGallery'
+import { availableBraVariants, normalizeBraSize } from '../utils/braFilters'
 import ProductImage from '../components/ProductImage'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, useLocation, Link } from 'react-router-dom'
 import { useState, useEffect, useMemo } from 'react'
 import { useProduct, useProductsByCategory } from '../hooks/useProducts'
 import { cartStore } from '../stores/cartStore'
@@ -8,11 +11,10 @@ import { useAuth } from '../contexts/AuthContext'
 
 function Product() {
   const { id } = useParams()
+  const { search } = useLocation()
   const [selectedSize, setSelectedSize] = useState('')
   const [selectedColor, setSelectedColor] = useState('')
   const [quantity, setQuantity] = useState(1)
-  const [mainImage, setMainImage] = useState('')
-  const [selectedImageIndex, setSelectedImageIndex] = useState(0)
   const [reviews, setReviews] = useState([])
   const [reviewSummary, setReviewSummary] = useState(null)
   const [showReviewForm, setShowReviewForm] = useState(false)
@@ -20,11 +22,15 @@ function Product() {
   const [reviewSubmitting, setReviewSubmitting] = useState(false)
   const { user, isAuthenticated, token } = useAuth()
 
-  // Fetch product from Strapi (with fallback to local data)
+  // Product detail includes the gallery and variant stock from Directus.
   const { data: product, isLoading, error } = useProduct(id)
 
   // Get category slug for related products
   const categorySlug = product?.category?.slug || product?.categorySlug
+
+  const isBra = categorySlug === 'bras'
+  const braVariants = useMemo(() => isBra ? availableBraVariants(product) : [], [isBra, product])
+  const categoryPath = categorySlug === 'colonias' ? 'perfume' : categorySlug
 
   // Fetch related products from same category
   const { data: relatedData } = useProductsByCategory(categorySlug, {
@@ -36,37 +42,25 @@ function Product() {
   const relatedProducts = useMemo(() => {
     if (!relatedData?.products || !product) return []
     return relatedData.products
-      .filter(p => (p.id !== product.id) && (p.legacyId !== product.legacyId))
+      .filter(p => p.id !== product.id && (product.legacyId == null || p.legacyId !== product.legacyId))
       .slice(0, 4)
   }, [relatedData?.products, product])
 
-  // Build gallery images array (main image + gallery images from Strapi)
-  const allImages = useMemo(() => {
-    if (!product) return []
-    const images = [product.image].filter(Boolean)
-    if (product.gallery?.length) {
-      product.gallery.forEach(img => {
-        if (img && !images.includes(img)) images.push(img)
-      })
-    }
-    return images
-  }, [product])
-
-  // Set initial values when product loads
+  // Restore a matching SKU, never a cross-product of separate size/colour lists.
   useEffect(() => {
-    if (product) {
-      setMainImage(product.image)
-      setSelectedImageIndex(0)
-      if (product.color) setSelectedColor(product.color)
-      if (product.size) setSelectedSize(product.size)
+    if (!product) return
+    setQuantity(1)
+    if (!isBra) {
+      setSelectedColor(product.color || '')
+      setSelectedSize(product.size || '')
+      return
     }
-  }, [product])
-
-  // Handle gallery thumbnail click
-  const handleImageSelect = (img, index) => {
-    setMainImage(img)
-    setSelectedImageIndex(index)
-  }
+    const filters = new URLSearchParams(search)
+    const size = normalizeBraSize(filters.get('size') || '')
+    const initial = initialBraVariant(product, braVariants, size, filters.get('color'))
+    setSelectedSize(initial?.size || '')
+    setSelectedColor(initial?.color || '')
+  }, [product, isBra, braVariants, search])
 
   // Fetch reviews
   useEffect(() => {
@@ -124,21 +118,28 @@ function Product() {
 
   const whatsappUrl = getProductInquiryUrl({ name: product.name, ref: product.ref, size: selectedSize, color: selectedColor })
 
+  const chosenVariant = braVariants.find(v => v.size === selectedSize && v.color === selectedColor)
+  const unavailable = product.inStock === false || (isBra && !chosenVariant)
+  const maxQuantity = chosenVariant?.stockQuantity == null ? Infinity : Number(chosenVariant.stockQuantity)
   const handleAddToCart = () => {
-    cartStore.addItem(product, quantity, selectedSize, selectedColor)
+    if (unavailable || quantity > maxQuantity) return
+    const image = getBraViews(product, selectedColor)[0]?.url || product.image
+    cartStore.addItem({ ...product, image }, quantity, selectedSize, selectedColor)
   }
 
-  // Available sizes based on category
-  const sizes = product.size
+  const sizes = isBra ? [...new Set(braVariants.map(v => v.size))] : product.size
     ? [product.size]
-    : product.categorySlug === 'bras'
-      ? ['32B', '34B', '34C', '36B', '36C', '38B', '38C', '40B', '40C']
-      : product.categorySlug === 'panties' || product.categorySlug === 'shapewear'
-        ? ['S', 'M', 'L', 'XL', 'XXL']
-        : []
-
-  // Available colors
-  const colors = product.color ? [product.color] : ['Black', 'Beige', 'White']
+    : ['panties', 'shapewear'].includes(categorySlug) ? ['S', 'M', 'L', 'XL', 'XXL'] : []
+  const colors = isBra
+    ? [...new Set(braVariants.filter(v => v.size === selectedSize).map(v => v.color).filter(Boolean))]
+    : product.color ? [product.color] : []
+  const selectSize = size => {
+    setSelectedSize(size)
+    if (!isBra) return
+    const choices = braVariants.filter(v => v.size === size)
+    if (!choices.some(v => v.color === selectedColor)) setSelectedColor(choices[0]?.color || '')
+    setQuantity(1)
+  }
 
   return (
     <>
@@ -147,10 +148,12 @@ function Product() {
         <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px', fontSize: '13px' }}>
           <Link to="/" style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>Home</Link>
           <span style={{ margin: '0 10px', color: 'var(--text-tertiary)' }}>/</span>
-          <Link to={`/${product.categorySlug}`} style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>
-            {product.categoryName}
-          </Link>
-          <span style={{ margin: '0 10px', color: 'var(--text-tertiary)' }}>/</span>
+          {categoryPath && <>
+            <Link to={'/' + categoryPath} style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>
+              {categorySlug === 'colonias' ? 'Perfumes' : product.category?.name || product.categoryName || categorySlug}
+            </Link>
+            <span style={{ margin: '0 10px', color: 'var(--text-tertiary)' }}>/</span>
+          </>}
           <span style={{ color: 'var(--muted-gold)' }}>{product.name}</span>
         </div>
       </div>
@@ -158,16 +161,16 @@ function Product() {
       {/* Product Detail */}
       <section style={{ padding: '60px 0', background: 'var(--white)' }}>
         <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '60px', alignItems: 'start' }}>
-            {/* Product Images — Gallery */}
-            <div>
-              <div style={{ marginBottom: '15px', borderRadius: '10px', overflow: 'hidden', background: 'var(--light-cream)', position: 'relative' }}>
-                <ProductImage product={product} src={mainImage}
-                  alt={product.name}
-                  style={{ width: '100%', height: '500px', objectFit: 'contain' }}
-                />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: '60px', alignItems: 'start' }}>
+            {/* Extra views are exclusive to the bras category. */}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ position: 'relative' }}>
+                {isBra ? <BraGallery product={product} color={selectedColor} key={product.id + ':' + selectedColor} /> : (
+                  <ProductImage product={product} alt={product.name}
+                    style={{ width: '100%', height: 'min(500px, 65vh)', objectFit: 'contain', borderRadius: '10px', background: 'var(--light-cream)' }} />
+                )}
                 {/* Stock badge */}
-                {product.inStock === false && (
+                {unavailable && (
                   <div style={{ position: 'absolute', top: '15px', left: '15px', background: '#dc3545', color: '#fff', padding: '6px 14px', borderRadius: '4px', fontSize: '12px', fontWeight: '600' }}>
                     Out of Stock
                   </div>
@@ -178,24 +181,6 @@ function Product() {
                   </div>
                 )}
               </div>
-              {/* Thumbnail gallery */}
-              {allImages.length > 1 && (
-                <div style={{ display: 'flex', gap: '10px', overflowX: 'auto', paddingBottom: '5px' }}>
-                  {allImages.map((img, i) => (
-                    <button
-                      key={i}
-                      onClick={() => handleImageSelect(img, i)}
-                      style={{
-                        width: '80px', height: '80px', flexShrink: 0, borderRadius: '8px', overflow: 'hidden',
-                        border: selectedImageIndex === i ? '2px solid var(--muted-gold)' : '2px solid var(--border-light)',
-                        cursor: 'pointer', padding: 0, background: 'var(--light-cream)'
-                      }}
-                    >
-                      <ProductImage product={product} src={img} alt={`${product.name} view ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
 
             {/* Product Info */}
@@ -248,7 +233,8 @@ function Product() {
                     {sizes.map((size) => (
                       <button
                         key={size}
-                        onClick={() => setSelectedSize(size)}
+                        aria-pressed={selectedSize === size}
+                        onClick={() => selectSize(size)}
                         style={{
                           padding: '10px 18px',
                           border: selectedSize === size ? '2px solid var(--dark)' : '1px solid var(--border)',
@@ -277,7 +263,8 @@ function Product() {
                     {colors.map((color) => (
                       <button
                         key={color}
-                        onClick={() => setSelectedColor(color)}
+                        aria-pressed={selectedColor === color}
+                        onClick={() => { setSelectedColor(color); setQuantity(1) }}
                         style={{
                           padding: '10px 18px',
                           border: selectedColor === color ? '2px solid var(--dark)' : '1px solid var(--border)',
@@ -310,7 +297,8 @@ function Product() {
                   </button>
                   <span style={{ padding: '0 20px', fontSize: '16px', fontWeight: '500' }}>{quantity}</span>
                   <button
-                    onClick={() => setQuantity(quantity + 1)}
+                    disabled={unavailable || quantity >= maxQuantity}
+                    onClick={() => setQuantity(Math.min(maxQuantity, quantity + 1))}
                     style={{ width: '40px', height: '40px', border: '1px solid var(--border)', background: 'var(--white)', cursor: 'pointer', fontSize: '18px', borderRadius: '5px' }}
                   >
                     +
@@ -322,11 +310,11 @@ function Product() {
               <div style={{ display: 'flex', gap: '15px', marginBottom: '30px', flexWrap: 'wrap' }}>
                 <button
                   className="btn-shop"
-                  style={{ flex: '1 1 200px', opacity: product.inStock === false ? 0.5 : 1 }}
+                  style={{ flex: '1 1 200px', opacity: unavailable ? 0.5 : 1 }}
                   onClick={handleAddToCart}
-                  disabled={product.inStock === false}
+                  disabled={unavailable || quantity > maxQuantity}
                 >
-                  {product.inStock === false ? 'Out of Stock' : 'Add to Cart'}
+                  {unavailable ? 'Out of Stock' : 'Add to Cart'}
                 </button>
                 <a
                   href={whatsappUrl}

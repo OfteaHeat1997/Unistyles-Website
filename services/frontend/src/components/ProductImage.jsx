@@ -1,11 +1,16 @@
 import { useState } from 'react'
-import { recoveredImages } from '../data/recoveredImages'
 
-export default function ProductImage({ product, src, ...props }) {
-  const placeholder = '/images/photo-pending.svg'
-  const recovered = recoveredImages[product.slug]
-  const candidates = [...new Set([src, product.image, product.legacyImage,
-    recovered && recovered + '?v=92fc678'].filter(url => url && url !== placeholder)), placeholder]
+const placeholder = '/images/photo-pending.svg'
+
+// Older carts and CMS records may still contain the former, product-specific placeholder.
+function usableImage(url) {
+  return typeof url === 'string' && url.trim() &&
+    !/(?:^|\/)images\/(?:placeholder\.jpg|photo-pending\.svg)(?:[?#]|$)/i.test(url)
+}
+
+export default function ProductImage({ product, src, artworkFallback, ...props }) {
+  // Never substitute another product or a legacy path for a missing CMS photo.
+  const candidates = [...new Set([src, product?.image, artworkFallback].filter(usableImage)), placeholder]
   return <ImageSequence key={JSON.stringify(candidates)} candidates={candidates} {...props} />
 }
 

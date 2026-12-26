@@ -1,3 +1,5 @@
+import { galleryViews } from '../utils/braGallery'
+
 /**
  * Directus CMS API service for Unistyles Curacao.
  *
@@ -43,6 +45,7 @@ function assetUrl(fileRef) {
 
 function transformProduct(p) {
   if (!p) return null;
+  const views = galleryViews(p.gallery, assetUrl);
   return {
     id: p.id,
     legacyId: p.legacy_id,
@@ -52,11 +55,10 @@ function transformProduct(p) {
     description: p.description,
     price: p.price != null ? parseFloat(p.price) : null,
     compareAtPrice: p.compare_at_price != null ? parseFloat(p.compare_at_price) : null,
-    legacyImage: p.legacy_image,
-    image: assetUrl(p.image) || p.legacy_image || '/images/photo-pending.svg',
-    gallery: Array.isArray(p.gallery)
-      ? p.gallery.map(assetUrl).filter(Boolean)
-      : [],
+    image: assetUrl(p.image) || '/images/photo-pending.svg',
+    gallery: views.map(photo => photo.url),
+    galleryViews: views,
+    variants: Array.isArray(p.variants) ? p.variants : [],
     color: p.color,
     size: p.size,
     style: p.style,
@@ -125,8 +127,8 @@ function transformBrand(b) {
   };
 }
 
-const PRODUCT_FIELDS = '*,image,category_id.*,brand_id.*';
-const PRODUCT_LIST_FIELDS = 'id,legacy_id,slug,ref,name,description,price,compare_at_price,image,legacy_image,color,size,style,compression,material,badge,in_stock,featured,gender,fragrance_family,scent_profile,intensity,occasion,season,top_notes,middle_notes,base_notes,volume,concentration,skin_type,skin_concern,application_area,texture,key_ingredients,spf,dermatologist_tested,routine_step,time_of_use,sort_order,category_id.id,category_id.name,category_id.slug,brand_id.id,brand_id.name,brand_id.slug';
+const PRODUCT_FIELDS = '*,image,gallery,variants,category_id.*,brand_id.*';
+const PRODUCT_LIST_FIELDS = 'id,legacy_id,slug,ref,name,description,price,compare_at_price,image,legacy_image,color,size,variants,style,compression,material,badge,in_stock,featured,gender,fragrance_family,scent_profile,intensity,occasion,season,top_notes,middle_notes,base_notes,volume,concentration,skin_type,skin_concern,application_area,texture,key_ingredients,spf,dermatologist_tested,routine_step,time_of_use,sort_order,category_id.id,category_id.name,category_id.slug,brand_id.id,brand_id.name,brand_id.slug';
 
 /**
  * Translate Strapi-style sort like "sortOrder:asc" / "name:desc" into
@@ -149,7 +151,7 @@ export async function fetchProducts(options = {}) {
   const { category, brand, featured, limit = 25, page = 1, sort = 'sortOrder:asc' } = options;
 
   const params = {
-    fields: PRODUCT_LIST_FIELDS,
+    fields: category === 'bras' ? PRODUCT_LIST_FIELDS + ',gallery' : PRODUCT_LIST_FIELDS,
     limit,
     page,
     sort: [translateSort(sort), 'id'].filter(Boolean).join(','),

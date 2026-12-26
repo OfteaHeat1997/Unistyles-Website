@@ -1,9 +1,12 @@
 import ProductImage from '../components/ProductImage'
 import { Link } from 'react-router-dom'
-import { useState, useMemo } from 'react'
+import { Fragment, useState, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useProductsByCategory, useCategory } from '../hooks/useProducts'
 import QuickViewModal from '../components/QuickViewModal'
+import { availableBraVariants, braProductLink, filterBraProducts, normalizeBraColor } from '../utils/braFilters'
+import './BraFilters.css'
+import { getBraViews, initialBraVariant } from '../utils/braGallery'
 
 // Map breadcrumb names to their first category link
 const breadcrumbLinks = {
@@ -40,6 +43,15 @@ function saveWishlist(items) {
 }
 
 function Category({ category }) {
+  // Category routes reuse this component. Never carry a bra selection into a different category.
+  return <CategoryListing key={category} category={category} />
+}
+
+function CategoryListing({ category }) {
+  const isBras = category === 'bras'
+  const ExtraFilters = isBras ? 'details' : Fragment
+  const [braSize, setBraSize] = useState('')
+  const [braColor, setBraColor] = useState('')
   const [activeFilter, setActiveFilter] = useState('All')
   const [sortBy, setSortBy] = useState('bestselling')
   const [quickViewProduct, setQuickViewProduct] = useState(null)
@@ -53,7 +65,7 @@ function Category({ category }) {
   const [quickAddProduct, setQuickAddProduct] = useState(null)
   const [visibleCount, setVisibleCount] = useState(9)
 
-  // Fetch category and products from Strapi (with fallback to local data)
+  // Fetch the complete category before applying local filters.
   const { data: categoryData, isLoading: categoryLoading } = useCategory(category)
   const { data: productsData, isLoading: productsLoading } = useProductsByCategory(category)
 
@@ -121,8 +133,21 @@ function Category({ category }) {
     )
   }
 
-  // Filter and sort products
-  const filteredProducts = useMemo(() => {
+  function clearFilters() {
+    setSelectedColors([])
+    setSelectedSizes([])
+    setSelectedStyles([])
+    setSelectedBrands([])
+    setPriceMin('')
+    setPriceMax('')
+    setActiveFilter('All')
+    setBraSize('')
+    setBraColor('')
+    setVisibleCount(9)
+  }
+
+  // Apply the shared filters first so available sizes and colors reflect brand and price.
+  const sortedProducts = useMemo(() => {
     let products = data.products
 
     // Apply tab filter
@@ -194,6 +219,11 @@ function Category({ category }) {
 
     return sorted
   }, [data.products, data.filterType, activeFilter, sortBy, selectedColors, selectedSizes, selectedStyles, selectedBrands, priceMin, priceMax])
+
+  const braResults = useMemo(() => isBras
+    ? filterBraProducts(sortedProducts, braSize, braColor)
+    : null, [isBras, sortedProducts, braSize, braColor])
+  const filteredProducts = braResults?.products ?? sortedProducts
 
   // Visible products (for load more)
   const visibleProducts = filteredProducts.slice(0, visibleCount)
@@ -267,22 +297,51 @@ function Category({ category }) {
       </div>
 
       {/* Main Content */}
-      <div className="page-container">
+      <div className={isBras ? 'page-container bra-catalog' : 'page-container'}>
         {/* Sidebar Filters */}
         <aside className="sidebar">
           <div className="sidebar-header">
             <h3>Filter By</h3>
-            <button className="clear-filters" onClick={() => {
-              setSelectedColors([])
-              setSelectedSizes([])
-              setSelectedStyles([])
-              setSelectedBrands([])
-              setPriceMin('')
-              setPriceMax('')
-              setActiveFilter('All')
-            }}>Clear All</button>
+            <button className="clear-filters" onClick={clearFilters}>Clear All</button>
           </div>
 
+          {isBras ? (
+            <div className="bra-filters">
+              <label>
+                Size
+                <select
+                  value={braSize}
+                  onChange={event => { setBraSize(event.target.value); setVisibleCount(9) }}
+                >
+                  <option value="">All sizes</option>
+                  {braSize && !braResults.sizes.some(([size]) => size === braSize) && (
+                    <option disabled value={braSize}>{braSize} (0)</option>
+                  )}
+                  {braResults.sizes.map(([size, count]) => (
+                    <option key={size} value={size}>{size} ({count})</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Color
+                <select
+                  value={braColor}
+                  onChange={event => { setBraColor(event.target.value); setVisibleCount(9) }}
+                >
+                  <option value="">All colors</option>
+                  {braColor && !braResults.colors.some(({ name }) => normalizeBraColor(name) === normalizeBraColor(braColor)) && (
+                    <option disabled value={braColor}>{braColor} (0)</option>
+                  )}
+                  {braResults.colors.map(({ name, count }) => (
+                    <option key={name} value={normalizeBraColor(name) === normalizeBraColor(braColor) ? braColor : name}>
+                      {name} ({count})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : (
+          <>
           {/* Category Filter */}
           <div className="filter-group">
             <h4>Category</h4>
@@ -327,11 +386,18 @@ function Category({ category }) {
             </div>
           </div>
 
+          </>
+          )}
+
+          <ExtraFilters>
+          {isBras && <summary>More filters{selectedBrands.length || selectedStyles.length || priceMin || priceMax ? ' •' : ''}</summary>}
+
           {/* Style Filter */}
+          {(!isBras || data.products.some(product => product.style)) && (
           <div className="filter-group">
             <h4>Style</h4>
             <div className="filter-options">
-              {styleOptions.map(style => (
+              {styleOptions.filter(style => !isBras || data.products.some(p => p.style?.toLowerCase().includes(style.toLowerCase()))).map(style => (
                 <div className="filter-option" key={style}>
                   <input
                     type="checkbox"
@@ -344,8 +410,10 @@ function Category({ category }) {
               ))}
             </div>
           </div>
+          )}
 
           {/* Color Filter with Swatches */}
+          {!isBras && (
           <div className="filter-group">
             <h4>Color</h4>
             <div className="color-swatch-filter">
@@ -364,6 +432,7 @@ function Category({ category }) {
               ))}
             </div>
           </div>
+          )}
 
           {/* Brand Filter */}
           <div className="filter-group">
@@ -374,7 +443,7 @@ function Category({ category }) {
                   <input
                     type="checkbox"
                     id={`brand-${brandName}`}
-                    checked={selectedBrands.length === 0 || selectedBrands.includes(brandName)}
+                    checked={(!isBras && selectedBrands.length === 0) || selectedBrands.includes(brandName)}
                     onChange={() => toggleBrand(brandName)}
                   />
                   <label htmlFor={`brand-${brandName}`}>{brandName}</label>
@@ -418,14 +487,15 @@ function Category({ category }) {
               ) : null}
             </div>
           </div>
+          </ExtraFilters>
         </aside>
 
         {/* Main Content */}
         <main className="main-content">
           {/* Results Header */}
           <div className="results-header">
-            <div className="results-count">
-              <span className="count-number">{filteredProducts.length}</span> products found
+            <div className="results-count" aria-live={isBras ? 'polite' : undefined}>
+              <span className="count-number">{filteredProducts.length}</span> {isBras && filteredProducts.length === 1 ? 'product' : 'products'} found
             </div>
             <div className="view-sort-controls">
               <div className="view-toggle">
@@ -450,6 +520,7 @@ function Category({ category }) {
           </div>
 
           {/* Filter Tabs */}
+          {!isBras && (
           <div className="filter-tabs">
             <div className="size-tabs">
               {data.filters?.map(filter => (
@@ -463,6 +534,13 @@ function Category({ category }) {
               ))}
             </div>
           </div>
+          )}
+
+          {isBras && !isLoading && !filteredProducts.length && (
+            <p className="bra-no-results">
+              No bras match these filters. <button className="clear-filters" onClick={clearFilters}>Clear All</button>
+            </p>
+          )}
 
           {/* Products Grid */}
           <div className="products-grid">
@@ -471,14 +549,18 @@ function Category({ category }) {
               const discountPercent = hasDiscount
                 ? Math.round((1 - parseFloat(product.price) / parseFloat(product.compareAtPrice)) * 100)
                 : 0
-              const productColors = getProductColors(product)
+              const productColors = isBras ? [] : getProductColors(product)
+              const braVariants = isBras ? availableBraVariants(product) : []
+              const productLink = isBras ? braProductLink(product, braSize, braColor) : `/product/${product.id}`
+              const photoColor = isBras && initialBraVariant(product, braVariants, braSize, braColor)?.color
+              const preview = isBras && photoColor ? getBraViews(product, photoColor)[0]?.url : undefined
               const isWishlisted = wishlist.includes(product.id)
 
               return (
                 <div className="product-card-wrapper" key={product.id}>
-                  <Link to={`/product/${product.id}`} className="product-card">
+                  <Link to={productLink} className="product-card">
                     <div className="product-image">
-                      <ProductImage product={product} alt={product.name} />
+                      <ProductImage product={product} src={preview} alt={product.name} />
 
                       {/* Badges */}
                       <div className="badge-stack">
@@ -504,6 +586,13 @@ function Category({ category }) {
 
                       {/* Quick Actions */}
                       <div className="product-actions-overlay">
+                        {isBras ? (
+                          <>
+                            <span className="quick-view-btn"><i className="fas fa-eye"></i> View photos</span>
+                            {!!braVariants.length && <span className="quick-add-btn"><i className="fas fa-plus"></i> Select size</span>}
+                          </>
+                        ) : (
+                        <>
                         <button
                           className="quick-view-btn"
                           onClick={(e) => {
@@ -524,11 +613,20 @@ function Category({ category }) {
                         >
                           <i className="fas fa-plus"></i> Quick Add
                         </button>
+                        </>
+                        )}
                       </div>
                     </div>
 
                     <div className="product-info">
                       {/* Color Swatches */}
+                      {isBras ? (
+                        <p className="bra-card-sizes">
+                          {[...new Set(braVariants
+                            .filter(v => !braColor || normalizeBraColor(v.color) === normalizeBraColor(braColor))
+                            .map(v => v.size))].join(' · ')}
+                        </p>
+                      ) : (
                       <div className="product-color-swatches">
                         {productColors.map(color => (
                           <span
@@ -542,6 +640,7 @@ function Category({ category }) {
                           <span className="more-colors">+{productColors.length - 3}</span>
                         )}
                       </div>
+                      )}
 
                       {/* Brand */}
                       {product.brand && (
@@ -564,10 +663,10 @@ function Category({ category }) {
                       </div>
 
                       {/* Stock status */}
-                      {product.inStock === false && (
+                      {(product.inStock === false || (isBras && !braVariants.length)) && (
                         <div style={{ fontSize: '12px', color: '#dc3545', fontWeight: '600', marginTop: '4px' }}>Out of Stock</div>
                       )}
-                      {product.stockQuantity > 0 && product.stockQuantity <= 5 && product.inStock !== false && (
+                      {product.stockQuantity > 0 && product.stockQuantity <= 5 && product.inStock !== false && (!isBras || braVariants.length > 0) && (
                         <div style={{ fontSize: '12px', color: '#e67e22', marginTop: '4px' }}>Only {product.stockQuantity} left</div>
                       )}
                     </div>
@@ -594,7 +693,7 @@ function Category({ category }) {
 
           {/* Results Summary */}
           <div className="results-summary">
-            Showing {visibleProducts.length} of {filteredProducts.length} products
+            Showing {visibleProducts.length} of {filteredProducts.length} {isBras && filteredProducts.length === 1 ? 'product' : 'products'}
           </div>
 
           {/* Best Sellers Section */}
@@ -653,7 +752,7 @@ function Category({ category }) {
       )}
 
       {/* Bottom Features */}
-      <div className="bottom-features">
+      <div className={isBras ? 'bottom-features bra-bottom-features' : 'bottom-features'}>
         <div className="bottom-features-content">
           <div className="bottom-feature">
             <div className="bottom-feature-icon">

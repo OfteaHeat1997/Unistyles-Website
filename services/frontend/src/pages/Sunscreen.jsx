@@ -180,6 +180,7 @@ function Sunscreen() {
   const handleAddToCart = useCallback((e, product) => {
     e.preventDefault()
     e.stopPropagation()
+    if (product.inStock === false) return
     cartStore.addItem(product, 1)
   }, [])
 
@@ -560,7 +561,9 @@ function Sunscreen() {
                           alt={product.name}
                           loading="lazy"
                         />
-                        {product.badge && (
+                        {product.inStock === false ? (
+                          <span className="sun-card-badge">Out of Stock</span>
+                        ) : product.badge && (
                           <span className={`sun-card-badge badge-${typeof product.badge === 'string' ? product.badge.toLowerCase().replace(/[^a-z0-9]/g, '_') : product.badge}`}>
                             {product.badge === 'new' || product.badge === 'New' ? 'New'
                               : product.badge === 'bestseller' || product.badge === 'Bestseller' ? 'Bestseller'
@@ -585,9 +588,10 @@ function Sunscreen() {
                           </button>
                           <button
                             className="sun-action-btn primary"
+                            disabled={product.inStock === false}
                             onClick={(e) => handleAddToCart(e, product)}
                           >
-                            Add to Cart
+                            {product.inStock === false ? 'Out of Stock' : 'Add to Cart'}
                           </button>
                         </div>
                       </div>
