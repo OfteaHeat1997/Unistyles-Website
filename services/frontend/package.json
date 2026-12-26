@@ -10,6 +10,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@directus/visual-editing": "2.1.1",
     "@tanstack/react-query": "^5.28.0",
     "framer-motion": "^12.34.0",
     "leaflet": "^1.9.4",

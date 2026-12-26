@@ -1,3 +1,4 @@
+import { fileURL, inOrder, selection, promoFrom, slidesFrom } from './homeContent.js'
 import { galleryViews } from '../utils/braGallery'
 
 /**
@@ -107,7 +108,7 @@ function transformCategory(c) {
     slug: c.slug,
     description: c.description,
     breadcrumb: c.breadcrumb,
-    image: assetUrl(c.image),
+    image: fileURL(c.image, DIRECTUS_URL),
     filterType: c.filter_type,
     filters: c.filters || [],
     sortOrder: c.sort_order,
@@ -123,7 +124,7 @@ function transformBrand(b) {
     name: b.name,
     slug: b.slug,
     description: b.description,
-    logo: assetUrl(b.logo),
+    logo: fileURL(b.logo, DIRECTUS_URL),
     website: b.website,
     country: b.country,
     featured: b.featured,
@@ -225,7 +226,7 @@ export async function fetchProduct(idOrSlug) {
 export async function fetchCategories(options = {}) {
   const { showInMenu, includeProducts = false } = options;
 
-  const fields = includeProducts ? '*,image.*,products.id' : '*,image.*';
+  const fields = includeProducts ? '*,products.id' : '*';
   const params = { fields, sort: 'sort_order' };
   if (showInMenu !== undefined) params['filter[show_in_menu][_eq]'] = showInMenu;
 
@@ -243,7 +244,7 @@ export async function fetchCategories(options = {}) {
 export async function fetchCategory(slug) {
   try {
     const res = await fetch(buildUrl('/categories', {
-      fields: '*,image.*',
+      fields: '*',
       'filter[slug][_eq]': slug,
       limit: 1,
     }));
@@ -258,7 +259,7 @@ export async function fetchCategory(slug) {
 
 export async function fetchBrands(options = {}) {
   const { featured } = options;
-  const params = { fields: '*,logo.*', sort: 'name' };
+  const params = { fields: '*', sort: 'name' };
   if (featured !== undefined) params['filter[featured][_eq]'] = featured;
 
   try {
@@ -295,43 +296,42 @@ export async function fetchAvailableSelection() {
 
 export async function fetchHomepage() {
   try {
-    const res = await fetch(buildUrl('/homepage', { fields: '*' }));
+    const res = await fetch(buildUrl('/homepage', { fields: '*' }), { cache: 'no-store' });
     if (!res.ok) throw new Error(`Failed to fetch homepage: ${res.status}`);
     const data = await parseJsonResponse(res);
     const h = data.data || {};
 
-    // hero_slides / promo_banner are stored as JSON in Directus. Image refs
-    // inside should be Directus file UUIDs — the migration script writes them
-    // that way. We resolve them to public asset URLs here.
-    const heroSlides = (h.hero_slides || []).map((slide) => ({
-      id: slide.id,
-      type: slide.type || slide.media_type,
-      title: slide.title,
-      titleLine2: slide.titleLine2 || slide.title_line_2,
-      subtitle: slide.subtitle,
-      buttonText: slide.buttonText || slide.button_text,
-      buttonLink: slide.buttonLink || slide.button_link,
-      textColor: slide.textColor || slide.text_color,
-      textPosition: slide.textPosition || slide.text_position,
-      sortOrder: slide.sortOrder ?? slide.sort_order,
-      image: assetUrl(slide.image) || slide.legacyImage || slide.legacy_image || null,
-      legacyImage: slide.legacyImage || slide.legacy_image,
-    }));
-
+    const featuredIds = selection(h.featured_products);
+    const arrivalIds = selection(h.new_arrivals);
+    const ids = [...new Set([...featuredIds, ...arrivalIds])];
+    let products = [];
+    if (ids.length) {
+      // Refresh selected IDs once. Missing/deleted items simply drop out.
+      try {
+        const response = await fetch(buildUrl('/products', {
+          fields: 'id,name,slug,ref,price,image,badge,in_stock,stock_quantity,variants,brand_id.name,category_id.name,category_id.slug',
+          'filter[id][_in]': ids, limit: ids.length
+        }), { cache: 'no-store' });
+        if (!response.ok) throw new Error('Unable to load home selection');
+        products = (await parseJsonResponse(response)).data.map(transformProduct);
+      } catch (error) {
+        console.warn('Home product selection unavailable:', error.message);
+      }
+    }
     return {
-      heroSlides,
-      featuredCategories: (h.featured_categories || []).map(transformCategory),
-      featuredProducts: (h.featured_products || []).map(transformProduct),
-      newArrivals: (h.new_arrivals || []).map(transformProduct),
-      promoBanner: h.promo_banner || null,
-      seoTitle: h.seo_title,
-      seoDescription: h.seo_description,
+      id: h.id,
+      heroSlides: slidesFrom(h.hero_slides, DIRECTUS_URL),
+      featuredCategoryIds: selection(h.featured_categories, 'category'),
+      featuredProducts: inOrder(products, featuredIds),
+      newArrivals: inOrder(products, arrivalIds),
+      promoBanner: promoFrom(h.promo_banner, DIRECTUS_URL),
+      seoTitle: h.seo_title, seoDescription: h.seo_description
     };
   } catch (e) {
     console.warn('Homepage fetch failed:', e.message);
     return {
       heroSlides: [],
-      featuredCategories: [],
+      featuredCategoryIds: [],
       featuredProducts: [],
       newArrivals: [],
       promoBanner: null,
@@ -344,7 +344,7 @@ export async function fetchHomepage() {
 export async function fetchPage(slug) {
   try {
     const res = await fetch(buildUrl('/pages', {
-      fields: '*,featured_image.*',
+      fields: '*',
       'filter[slug][_eq]': slug,
       limit: 1,
     }));
@@ -359,7 +359,7 @@ export async function fetchPage(slug) {
       slug: page.slug,
       content: page.content,
       excerpt: page.excerpt,
-      featuredImage: assetUrl(page.featured_image),
+      featuredImage: fileURL(page.featured_image, DIRECTUS_URL),
       seoTitle: page.seo_title,
       seoDescription: page.seo_description,
     };
@@ -391,14 +391,15 @@ export async function fetchBusinessSettings() {
   };
 
   try {
-    const res = await fetch(buildUrl('/business_settings', { fields: '*,logo.*' }));
+    const res = await fetch(buildUrl('/business_settings', { fields: '*' }));
     if (!res.ok) throw new Error(`Failed to fetch settings: ${res.status}`);
     const data = await parseJsonResponse(res);
     const s = data.data || {};
     return {
       storeName: s.store_name || fallback.storeName,
       tagline: s.tagline,
-      logo: assetUrl(s.logo),
+      id: s.id,
+      logo: fileURL(s.logo, DIRECTUS_URL),
       email: s.email,
       phone: s.phone,
       whatsappNumber: s.whatsapp_number,

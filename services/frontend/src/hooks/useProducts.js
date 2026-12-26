@@ -162,7 +162,8 @@ export function useCategories(options = {}) {
 
       return fetchCategories({ showInMenu, includeProducts });
     },
-    staleTime: 10 * 60 * 1000 // 10 minutes - categories don't change often
+    staleTime: 30_000,
+    refetchOnWindowFocus: true
   });
 }
 
@@ -227,7 +228,8 @@ export function useBrands(options = {}) {
 
       return fetchBrands({ featured });
     },
-    staleTime: 10 * 60 * 1000
+    staleTime: 30_000,
+    refetchOnWindowFocus: true
   });
 }
 
@@ -274,7 +276,8 @@ export function useHomepage() {
 
       return fetchHomepage();
     },
-    staleTime: 5 * 60 * 1000
+    staleTime: 30_000,
+    refetchOnWindowFocus: true
   });
 }
 
@@ -286,7 +289,8 @@ export function usePage(slug) {
     queryKey: queryKeys.pages.detail(slug),
     queryFn: () => fetchPage(slug),
     enabled: !!slug && USE_CMS,
-    staleTime: 10 * 60 * 1000
+    staleTime: 30_000,
+    refetchOnWindowFocus: true
   });
 }
 
@@ -312,7 +316,8 @@ export function useBusinessSettings() {
 
       return fetchBusinessSettings();
     },
-    staleTime: 30 * 60 * 1000 // 30 minutes
+    staleTime: 30_000,
+    refetchOnWindowFocus: true
   });
 }
 

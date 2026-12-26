@@ -35,6 +35,7 @@ export default defineConfig({
     target: 'es2015',
     sourcemap: false,
     rollupOptions: {
+      input: { main: "index.html", studio: "portada-directus.html" },
       output: {
         manualChunks: {
           'react-vendor': ['react', 'react-dom'],

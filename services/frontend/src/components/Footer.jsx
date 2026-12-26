@@ -7,7 +7,7 @@ import { BUSINESS } from '../config'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 
 function Footer() {
-  const { phone, chat } = useStoreContact()
+  const { phone, chat, email } = useStoreContact()
   const { data } = useCategories()
   const categories = storeCategories(data)
   return (
@@ -55,7 +55,7 @@ function Footer() {
           <ul>
             <li>{BUSINESS.location}</li>
             <li><a href={`tel:${phone}`}>{phone}</a></li>
-            <li><a href={`mailto:${BUSINESS.email}`}>{BUSINESS.email}</a></li>
+            <li><a href={`mailto:${encodeURIComponent(email).replace('%40','@')}`}>{email}</a></li>
           </ul>
           <h4 style={{marginTop: '20px'}}>Hours</h4>
           <ul>

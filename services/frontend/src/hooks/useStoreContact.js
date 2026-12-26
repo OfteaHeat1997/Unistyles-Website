@@ -13,6 +13,7 @@ export function useStoreContact(){
   const {policy}=useDeliveryZones()
   const {data}=useBusinessSettings()
   return {
+    email: /^[^@\s?#]+@[^@\s?#]+\.[^@\s?#]+$/.test(data?.email || '') ? data.email : BUSINESS.email,
     phone:'+'+digits(policy?.storePhone||data?.phone,BUSINESS.phone),
     chat:digits(policy?.storeChat||data?.whatsappNumber,BUSINESS.whatsapp)
   }

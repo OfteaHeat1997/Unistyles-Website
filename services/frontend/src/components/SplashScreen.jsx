@@ -1,3 +1,5 @@
+import { useBusinessSettings } from '../hooks/useProducts'
+import ProductImage from './ProductImage'
 import { useState, useEffect, useRef } from 'react'
 import '../styles/splash.css'
 
@@ -5,6 +7,7 @@ import '../styles/splash.css'
 let hasPlayedThisPageLoad = false
 
 function SplashScreen() {
+  const { data: business } = useBusinessSettings()
   const [visible, setVisible] = useState(() => {
     if (hasPlayedThisPageLoad) return false
     hasPlayedThisPageLoad = true
@@ -42,9 +45,9 @@ function SplashScreen() {
   return (
     <div className={`splash-screen ${exiting ? 'splash-exit' : ''}`}>
       <div className="splash-logo-container splash-logo-enter">
-        <img
+        <ProductImage
           className="splash-logo"
-          src="/logo-gold-on-black.png"
+          src={business?.logo} artworkFallback="/logo-gold-on-black.png"
           alt="UNISTYLES"
         />
         <div className="splash-shimmer" />

@@ -1,3 +1,4 @@
+import { usePage } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
 import { BUSINESS } from '../config'
@@ -5,11 +6,12 @@ import { getGeneralQuestionUrl } from '../utils/whatsapp'
 import './StoreInfo.css'
 
 function Contact() {
-  const { phone, chat } = useStoreContact()
+  const { data: page } = usePage('contact')
+  const { phone, chat, email } = useStoreContact()
   return (
     <section className="store-info store-contact">
-      <h1>Contact Us</h1>
-      <p>Ask about a product, your order or delivery in Curaçao.</p>
+      <h1>{page?.title || 'Contact Us'}</h1>
+      <p>{page?.excerpt || 'Ask about a product, your order or delivery in Curaçao.'}</p>
       <div className="store-contact-grid">
         <div>
           <h2>Get in touch</h2>
@@ -18,7 +20,7 @@ function Contact() {
           </a>
           <dl>
             <dt>Phone</dt><dd><a href={'tel:' + phone}>{phone}</a></dd>
-            <dt>Email</dt><dd><a href={'mailto:' + BUSINESS.email}>{BUSINESS.email}</a></dd>
+            <dt>Email</dt><dd><a href={'mailto:' + encodeURIComponent(email).replace('%40','@')}>{email}</a></dd>
             <dt>Location</dt><dd>{BUSINESS.location}</dd>
             <dt>Hours in Curaçao</dt>
             <dd>Monday to Friday · {BUSINESS.hours.weekdays}<br />Saturday · {BUSINESS.hours.saturday}<br />Sunday · {BUSINESS.hours.sunday}</dd>

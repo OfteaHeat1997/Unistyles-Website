@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Link } from 'react-router-dom'
-import { useHomepage } from '../hooks/useProducts'
+import { studio } from '../services/homeContent'
+import { useHomepage, useBusinessSettings } from '../hooks/useProducts'
 import { CATEGORIES, BRANDS } from '../config'
 import ProductImage from './ProductImage'
 
@@ -43,6 +44,7 @@ function campaignLink(value) {
 
 function HeroSlider() {
   const { data: homepageData } = useHomepage()
+  const { data: business } = useBusinessSettings()
   const reducedMotion = useReducedMotion()
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(() => !!reducedMotion)
@@ -61,7 +63,7 @@ function HeroSlider() {
       return [{
         id: item.id || i + 1,
         type: String(item.type || '').toLowerCase().startsWith('video') || /\.(mp4|webm|mov)([?#]|$)/i.test(src) ? 'video' : 'image',
-        src, title: [item.title, item.titleLine2 || ''], subtitle: item.subtitle || '',
+        src, poster: item.poster, alt: item.alt, title: [item.title, item.titleLine2 || ''], subtitle: item.subtitle || '',
         cta: link ? { text: item.buttonText || 'Explore', link } : null,
         order: Number(item.sortOrder) || 0
       }]
@@ -152,6 +154,7 @@ function HeroSlider() {
 
   return (
     <section
+      {...studio('homepage', homepageData?.id, 'hero_slides')}
       className="hero-slider" aria-roledescription="carousel" aria-label="Featured collections"
       onPointerEnter={event => { if (event.pointerType === 'mouse') setHovering(true) }}
       onPointerLeave={() => setHovering(false)}
@@ -171,20 +174,20 @@ function HeroSlider() {
         initial="enter" animate="center" className="hero-slide-bg">
         {slide.type === 'video' ? (
           <video ref={video} className="hero-slide-media" src={slide.src} muted loop playsInline
-            preload="metadata" onError={failMedia} />
+            poster={slide.poster || undefined} aria-label={slide.alt || slide.title.join(' ')} preload="metadata" onError={failMedia} />
         ) : slides === defaultSlides ? (
           <ProductImage className={'hero-slide-media hero-slide-image' + (stopped ? ' is-paused' : '')}
             src={slide.src} alt="" />
         ) : (
           <img className={'hero-slide-media hero-slide-image' + (stopped ? ' is-paused' : '')}
-            src={slide.src} alt="" onError={failMedia} />
+            src={slide.src} alt={slide.alt || ''} onError={failMedia} />
         )}
         <div className="hero-slide-overlay" />
       </motion.div>
 
       {/* Logo - Top Left */}
-      <Link to="/" className="hero-logo">
-        <img src="/logo.png" alt="UNISTYLES" />
+      <Link to="/" className="hero-logo" {...studio('business_settings', business?.id, 'store_name','logo')}>
+        <ProductImage src={business?.logo} artworkFallback="/logo.png" alt={business?.storeName || 'UNISTYLES'} />
       </Link>
 
       {/* Side Navigation Menu - Left */}

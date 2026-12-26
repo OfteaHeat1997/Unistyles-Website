@@ -1,6 +1,9 @@
+import { useBusinessSettings } from '../hooks/useProducts'
+import ProductImage from './ProductImage'
 import { useState, useEffect } from 'react'
 
 function AnimatedLogo({ variant = 'header' }) {
+  const { data: business } = useBusinessSettings()
   const [entered, setEntered] = useState(false)
 
   // Trigger pop-in entrance after mount
@@ -13,8 +16,8 @@ function AnimatedLogo({ variant = 'header' }) {
   // Footer: simple white logo
   if (variant === 'footer') {
     return (
-      <img
-        src="/logo.png"
+      <ProductImage
+        src={business?.logo} artworkFallback="/logo.png"
         alt="UNISTYLES"
         style={{ filter: 'brightness(0) invert(1)' }}
       />
@@ -27,11 +30,11 @@ function AnimatedLogo({ variant = 'header' }) {
       <div className="alogo-flipper">
         {/* Front face - Gold */}
         <div className="alogo-face alogo-front">
-          <img src="/logo.png" alt="UNISTYLES" draggable="false" />
+          <ProductImage src={business?.logo} artworkFallback="/logo.png" alt="UNISTYLES" draggable="false" />
         </div>
         {/* Back face - Dark */}
         <div className="alogo-face alogo-back">
-          <img src="/logo.png" alt="" aria-hidden="true" draggable="false" />
+          <ProductImage src={business?.logo} artworkFallback="/logo.png" alt="" aria-hidden="true" draggable="false" />
         </div>
       </div>
 

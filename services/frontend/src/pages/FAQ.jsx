@@ -1,3 +1,4 @@
+import { usePage } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
 import { getGeneralQuestionUrl } from '../utils/whatsapp'
@@ -17,11 +18,12 @@ const questions = [
 ]
 
 export default function FAQ() {
+  const { data: page } = usePage('faq')
   const { chat } = useStoreContact()
   return (
     <section className="store-info store-faq">
       <Link to="/">Home</Link>
-      <h1>Frequently Asked Questions</h1>
+      <h1>{page?.title || 'Frequently Asked Questions'}</h1>
       {questions.map(([question, answer]) => (
         <details key={question} name="store-faq">
           <summary>{question}</summary>
@@ -29,7 +31,7 @@ export default function FAQ() {
         </details>
       ))}
       <aside>
-        <h2>Still have questions?</h2>
+        <h2>{page?.excerpt || 'Still have questions?'}</h2>
         <a href={getGeneralQuestionUrl(chat)} className="btn-whatsapp" target="_blank" rel="noopener noreferrer">
           Chat on WhatsApp
         </a>
