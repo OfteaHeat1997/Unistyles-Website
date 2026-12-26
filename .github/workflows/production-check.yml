@@ -17,6 +17,7 @@ jobs:
           async function check(name, url, verify) {
             try {
               const res = await fetch(url, {signal: AbortSignal.timeout(10000), cache: 'no-store'})
+              console.log('::notice::', name, new URL(res.url).hostname, res.headers.get('content-type'), res.headers.get('server'))
               const ok = res.ok && await verify(res)
               console.log('::notice::', name, res.status, ok ? 'ready' : 'unexpected response')
               return ok
@@ -32,6 +33,7 @@ jobs:
           async function dashboard(res) {
             const html = await res.text()
             const script = html.match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1]
+            console.log('::notice::',new URL(res.url).hostname,script||'No Vite bundle',html.includes('UniStyles')?'UniStyles':'')
             if (!script) return false
             const bundle = await fetch(new URL(script,res.url), {signal: AbortSignal.timeout(10000)})
             return bundle.ok && (await bundle.text()).includes('admin/delivery')
@@ -39,6 +41,9 @@ jobs:
           for (let attempt = 1; attempt <= 1; attempt++) {
             const results = await Promise.all([
               check('Vercel dashboard', 'https://unistyles-website-v2-pup2ty18n-project-mps-projects.vercel.app/admin/delivery', dashboard),
+              check('Store root',shop+'/',dashboard),
+              check('Vercel alias','https://unistyles-website-v2.vercel.app/admin/delivery',dashboard),
+              check('Vercel proxy','https://unistyles-website-v2.vercel.app/api/delivery/zones',zones),
               check('API health',api+'/health',async r=>(await r.json()).status==='healthy'),
               check('Store dashboard', shop + '/admin/delivery', dashboard),
               check('Store API proxy', shop + '/api/delivery/zones', zones),
