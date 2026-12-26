@@ -11,13 +11,19 @@ Se integraron las correcciones de la tienda con los cambios de entregas y pagos 
 
 ## Pruebas y alcance
 
-Pasaron 61 pruebas de interfaz y 37 de servidor, la compilación de Vite y la validación de Docker Compose. Las pruebas de cuenta, reservas y pagos usan datos aislados. No se hicieron compras, cobros ni envíos de mensajes reales.
+Pasaron 62 pruebas de interfaz y 37 de servidor, la compilación de Vite y la validación de Docker Compose. Las pruebas de cuenta, reservas y pagos usan datos aislados. No se hicieron compras, cobros ni envíos de mensajes reales.
 
 En la tienda pública, con la corrección del carrito de la revisión `8b38ccc`, se añadió una unidad del [011654 C beige, talla 38C](https://unistylescuracao.com/product/3). El subtotal fue de 130 XCG y la cesta conservó la misma variante tras recargar.
 
+## Conexión en Coolify
+
+El 26 de diciembre se comprobó que la API del bloque Docker Compose no encontraba las tablas de comercio. El modelo de datos de Directus sí mostraba `users`, `orders`, `products`, `reviews` y `settings`. La aplicación independiente de [API](https://api.unistylescuracao.com/api/auth/availability) usaba una revisión antigua. Tras actualizarla a `9e0b261`, reconoció la estructura de usuarios. Las peticiones de los dos dominios públicos de la tienda pasan por HTTPS a esa API. Los entornos locales conservan su propio destino.
+
+El cambio puede afectar a las cestas de invitado guardadas en el Redis anterior. Si este navegador conserva una copia asociada al mismo identificador, el panel ofrece recuperar cada artículo individualmente y comprueba su precio y stock vigentes.
+
 ## Dependencias que deben comprobarse en producción
 
-1. Confirmar con el responsable de la base comercial a qué base y esquema apunta la API en Coolify. El servidor informó que faltaban `orders`, `products` y `settings`. Una conexión funcional a PostgreSQL por sí sola no comprueba que esas tablas estén disponibles.
+1. Confirmar con el responsable de la base comercial a qué base y esquema apunta la API en Coolify. El servidor interno informó que faltaban `orders`, `products` y `settings`. En el independiente falta `delivery_zones`, hay que comprobar la compatibilidad de las claves de reseñas y queda pendiente la configuración de correo. Una conexión funcional a PostgreSQL por sí sola no comprueba que esas tablas estén disponibles.
 2. Antes de modificar esquemas, identificar la base existente de clientes y pedidos, revisar las versiones instaladas, respaldar los datos y acordar el plan de migración y reversión con quien gestiona Directus. Esta publicación no modifica las colecciones, los campos, los identificadores ni las relaciones de Directus.
 3. Verificar que la base de pedidos y el catálogo de Directus usen los mismos productos, precios y variantes. El carrito por sí solo no reserva stock. Probar la reserva y la devolución por talla y color en un entorno aislado.
 4. Comprobar [disponibilidad de cuentas](https://unistylescuracao.com/api/auth/availability) y [política de entregas](https://unistylescuracao.com/api/delivery/zones). Verificar acceso, salida, recuperación y registro con una cuenta autorizada de prueba y un buzón controlado.

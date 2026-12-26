@@ -54,3 +54,32 @@ test('remember me selects exactly one storage and logout clears both', () => {
   clearSession()
   assert.equal(getToken(), null)
 })
+
+test('offers previous guest lines once, without silently adding or reviving removed items', async () => {
+  const guest = webcrypto.randomUUID()
+  const old = { id: 1, quantity: 1, size: '38B', color: 'BEIGE', name: 'Bra', price: 1 }
+  const storeModule = '../src/stores/cartStore.js'
+  localStorage.setItem('cart_id', guest)
+  localStorage.setItem('unistyles_cart', JSON.stringify({owner: guest, items: [old]}))
+  const methods = []
+  globalThis.fetch = async (_, options) => {
+    methods.push(options.method)
+    return answer(options.method === 'POST' ? [item] : [])
+  }
+  const { cartStore: fresh } = await import(storeModule + '?recovery')
+  await fresh.syncWithBackend()
+  assert.equal(fresh.getItemCount(), 0)
+  assert.equal(fresh.previousItems().length, 1)
+  assert.ok(methods.every(m => m === 'GET'))
+  await fresh.addItem({ id: 1 }, 1, '38B', 'BEIGE')
+  assert.equal(fresh.getTotal(), 110)
+  assert.equal(fresh.previousItems().length, 0)
+  await fresh.removeItem(1, '38B', 'BEIGE')
+  const { cartStore: after } = await import(storeModule + '?removed')
+  await after.syncWithBackend()
+  assert.equal(after.previousItems().length, 0)
+  localStorage.setItem('unistyles_cart', JSON.stringify({owner: webcrypto.randomUUID(), items: [old]}))
+  const { cartStore: other } = await import(storeModule + '?unrelated')
+  await other.syncWithBackend()
+  assert.equal(other.previousItems().length, 0)
+})

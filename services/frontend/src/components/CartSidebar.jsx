@@ -51,6 +51,7 @@ function CartSidebar({ isOpen, onClose }) {
   }, [isOpen])
   const busy = cartStore.isPending()
   const problem = cartStore.getError()
+  const previous = cartStore.previousItems()
 
   if (!isOpen) return null
 
@@ -117,7 +118,23 @@ function CartSidebar({ isOpen, onClose }) {
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
           {problem && <p role="alert">{problem} <button type="button" disabled={busy} onClick={cartStore.syncWithBackend}>Refresh cart</button></p>}
           {busy && <p role="status">Updating cart…</p>}
-          {cart.length === 0 && !busy && !problem ? (
+          {previous.length > 0 && !busy && !problem && (
+            <section aria-label="Previous guest cart" style={{ marginBottom: 20 }}>
+              <h4>Items from your previous cart</h4>
+              <p>These items are not in your total. Add them again to check today's price and stock.</p>
+              {previous.map((item, index) => (
+                <div key={index} style={{ margin: '14px 0' }}>
+                  <p>{[item.name, item.size, item.color].filter(Boolean).join(' · ')} × {item.quantity}</p>
+                  <button className="btn-small" type="button" onClick={() =>
+                    cartStore.addItem({ id: item.id }, item.quantity, item.size || '', item.color || '')}>
+                    Add again
+                  </button>
+                </div>
+              ))}
+              <button type="button" onClick={cartStore.dismissPrevious}>Dismiss previous items</button>
+            </section>
+          )}
+          {cart.length === 0 && !busy && !problem && !previous.length ? (
             <div style={{ textAlign: 'center', padding: '40px 20px' }}>
               <i className="fas fa-shopping-bag" style={{ fontSize: '48px', color: 'var(--border)', marginBottom: '20px' }}></i>
               <p style={{ color: 'var(--charcoal)', marginBottom: '20px' }}>Your cart is empty</p>

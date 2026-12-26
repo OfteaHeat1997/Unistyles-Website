@@ -4,6 +4,18 @@ import { getToken } from '../utils/session.js'
 const listeners = new Set()
 const key = 'unistyles_cart'
 let cart = []
+let previous = []
+let previousOwner = null
+const previousForGuest = () => !getToken() && previousOwner && previousOwner === cartService.getCurrentCartId() ? previous : []
+function saveGuest() {
+  try {
+    if (!getToken()) {
+      localStorage.setItem(key, JSON.stringify({
+        version: 2, owner: cartService.getCurrentCartId(), items: cart, previous: previousForGuest()
+      }))
+    } else localStorage.removeItem(key)
+  } catch { /* The cart is still stored on the server. */ }
+}
 let pending = 0
 let error = ''
 let queue = Promise.resolve()
@@ -21,11 +33,10 @@ function apply(data) {
   }))
   validated = true
   error = ''
-  // Only restore a confirmed guest snapshot belonging to the current guest cart.
-  try {
-    if (!getToken()) localStorage.setItem(key, JSON.stringify({ owner: cartService.getCurrentCartId(), items: cart }))
-    else localStorage.removeItem(key)
-  } catch { /* The cart is still stored on the server. */ }
+  // The commerce API uses a different Redis instance. Offer an explicit
+  // recovery for a previous guest cart. Never replay actions or trust prices.
+  previous = previousForGuest().filter(line => !cart.some(item => same(item, line.id, line.size, line.color)))
+  saveGuest()
 }
 
 function notify() {
@@ -62,6 +73,8 @@ function request(operation) {
 
 function resetIdentity() {
   version++
+  previous = []
+  previousOwner = null
   cart = []
   validated = false
   error = ''
@@ -70,6 +83,12 @@ function resetIdentity() {
 
 export const cartStore = {
   getCart: () => cart,
+  previousItems: previousForGuest,
+  dismissPrevious() {
+    previous = []
+    saveGuest()
+    notify()
+  },
   getItemCount: () => cart.reduce((total, item) => total + item.quantity, 0),
   getTotal: () => cart.reduce((total, item) => total + item.price * item.quantity, 0),
   getQuantity: (id, size, color) => cart.find(item => same(item, id, size, color))?.quantity || 0,
@@ -113,7 +132,16 @@ export const cartStore = {
     }
     try {
       const saved = JSON.parse(localStorage.getItem(key))
-      if (!getToken() && saved?.owner && saved.owner === cartService.getCurrentCartId() && Array.isArray(saved.items)) cart = saved.items
+      if (!getToken() && saved?.owner && saved.owner === cartService.getCurrentCartId() && Array.isArray(saved.items)) {
+        cart = saved.items
+        previousOwner = saved.owner
+        const candidates = saved.version === 2 ? saved.previous : saved.items
+        if (Array.isArray(candidates)) previous = candidates.filter(item =>
+          Number.isSafeInteger(Number(item?.id)) && Number(item.id) > 0 &&
+          typeof item.name === 'string' && Number.isInteger(item.quantity) && item.quantity > 0 &&
+          item.quantity <= 99 && typeof (item.color ?? '') === 'string' && typeof (item.size ?? '') === 'string'
+        ).slice(0, 100)
+      }
     } catch { /* Ignore malformed snapshots. */ }
     return cartStore.syncWithBackend()
   }
