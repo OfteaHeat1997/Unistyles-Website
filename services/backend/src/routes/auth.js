@@ -236,7 +236,7 @@ router.post('/login',
                 email: user.email,
                 firstName: user.first_name,
                 lastName: user.last_name,
-                role: user.role || 'customer'
+                role: user.is_admin ? 'admin' : user.logistics_role || 'customer'
             },
             token,
             refreshToken
@@ -292,7 +292,7 @@ router.post('/refresh', asyncHandler(async (req, res) => {
 // ===========================================
 router.get('/me', authenticate, asyncHandler(async (req, res) => {
     const result = await db.query(
-        'SELECT id, email, first_name, last_name, phone, role, created_at FROM users WHERE id = $1',
+        'SELECT id, email, first_name, last_name, phone, is_admin, logistics_role, created_at FROM users WHERE id = $1',
         [req.user.id]
     );
 
@@ -308,7 +308,7 @@ router.get('/me', authenticate, asyncHandler(async (req, res) => {
             firstName: user.first_name,
             lastName: user.last_name,
             phone: user.phone,
-            role: user.role || 'customer',
+            role: user.is_admin ? 'admin' : user.logistics_role || 'customer',
             createdAt: user.created_at
         }
     });

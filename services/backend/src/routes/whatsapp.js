@@ -57,14 +57,8 @@ router.get('/webhook', (req, res) => {
 // POST /api/whatsapp/webhook — Receive messages
 // ===========================================
 router.post('/webhook', async (req, res) => {
-    // Respond 200 immediately (Meta requires <5s response)
+    if (!whatsapp.verifySignature(req)) return res.sendStatus(403);
     res.status(200).send('EVENT_RECEIVED');
-
-    // Verify signature
-    if (!whatsapp.verifySignature(req)) {
-        console.warn('[WhatsApp Webhook] Invalid signature');
-        return;
-    }
 
     try {
         const { messages, statuses } = whatsapp.parseWebhookPayload(req.body);
@@ -93,7 +87,7 @@ async function handleStatusUpdate(status) {
         if (!newStatus || !status.wamid) return;
 
         await db.query(
-            `UPDATE whatsapp_messages SET status = $1, status_timestamp = to_timestamp($2) WHERE wamid = $3`,
+            `UPDATE whatsapp_messages SET status = $1, status_timestamp = to_timestamp($2) WHERE wamid = $3 AND (status_timestamp IS NULL OR status_timestamp<=to_timestamp($2))`,
             [newStatus, parseInt(status.timestamp), status.wamid]
         );
     } catch (err) {
@@ -307,8 +301,8 @@ async function lookupOrder(from, orderNumber) {
     try {
         const result = await db.query(
             `SELECT order_number, status, payment_method, payment_status, total, delivery_date, delivery_time_slot, created_at
-             FROM orders WHERE order_number = $1`,
-            [orderNumber]
+             FROM orders WHERE order_number = $1 AND regexp_replace(guest_phone,'[^0-9]','','g')=$2`,
+            [orderNumber,String(from).replace(/\D/g,'')]
         );
 
         if (result.rows.length === 0) {

@@ -6,6 +6,7 @@
  * Global error handler
  */
 const errorHandler = (err, req, res, next) => {
+    if (err.code==='P4001') return res.status(409).json({error:'Window unavailable. Refresh and select a different time.'});
     console.error('Error:', err);
 
     // Validation errors

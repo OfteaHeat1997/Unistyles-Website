@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 
 // Nominatim (OpenStreetMap) free geocoder, scoped to Curaçao (cw).
 // Usage policy: max 1 req/sec, attribution required.
-// We debounce 400ms which is well within the limit for an autocomplete.
+// Only search after an explicit request.
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search'
 
 async function searchNominatim(query, signal) {
@@ -36,7 +36,7 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const abortRef = useRef(null)
-  const timerRef = useRef(null)
+  const lastSearch = useRef(0)
   const containerRef = useRef(null)
 
   useEffect(() => {
@@ -54,16 +54,16 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
     onChange(next)
     setError('')
 
-    if (timerRef.current) clearTimeout(timerRef.current)
-    if (abortRef.current) abortRef.current.abort()
+    setResults([])
+    setOpen(false)
+    abortRef.current?.abort()
+  }
 
-    if (next.trim().length < 3) {
-      setResults([])
-      setOpen(false)
-      return
-    }
-
-    timerRef.current = setTimeout(async () => {
+  const search = async () => {
+    const next=value.trim()
+    if(next.length<3 || Date.now()-lastSearch.current<1000) return
+    lastSearch.current=Date.now()
+    setError('')
       const ctrl = new AbortController()
       abortRef.current = ctrl
       setLoading(true)
@@ -76,7 +76,6 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
       } finally {
         setLoading(false)
       }
-    }, 400)
   }
 
   const handlePick = (item) => {
@@ -106,6 +105,7 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
         autoComplete="off"
         style={{ width: '100%', padding: '12px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
       />
+      <button type="button" className="btn-outline" disabled={loading || value.trim().length<3} onClick={search}>Find address · OpenStreetMap</button>
       {loading && (
         <span style={{ position: 'absolute', right: '12px', top: '12px', fontSize: '12px', color: 'var(--dark-warmth)' }}>
           <i className="fas fa-spinner fa-spin"></i>

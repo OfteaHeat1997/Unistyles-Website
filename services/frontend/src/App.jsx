@@ -29,6 +29,7 @@ const FAQ = lazy(() => import('./pages/FAQ'))
 const Shipping = lazy(() => import('./pages/Shipping'))
 const Wishlist = lazy(() => import('./pages/Wishlist'))
 const TrackOrder = lazy(() => import('./pages/TrackOrder'))
+const Logistics=lazy(()=>import('./pages/Logistics'))
 const Admin = lazy(() => import('./pages/Admin'))
 const Brand = lazy(() => import('./pages/Brand'))
 const NotFound = lazy(() => import('./pages/NotFound'))
@@ -82,6 +83,7 @@ function App() {
           <Route path="wishlist" element={<Wishlist />} />
           <Route path="track-order" element={<TrackOrder />} />
           <Route path="admin" element={<Admin />} />
+          <Route path="admin/delivery" element={<Logistics />} />
           <Route path="brand/:brandId" element={<Brand />} />
           <Route path="*" element={<NotFound />} />
         </Route>

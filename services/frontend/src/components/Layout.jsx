@@ -1,14 +1,16 @@
-import { Outlet } from 'react-router-dom'
+import { Outlet, useLocation } from 'react-router-dom'
 import Header from './Header'
 import Footer from './Footer'
 import SplashScreen from './SplashScreen'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 
 // Floating WhatsApp Button Component
 function WhatsAppFloat() {
+  const { chat } = useStoreContact()
   return (
     <a
-      href={getGeneralInquiryUrl()}
+      href={getGeneralInquiryUrl(chat)}
       className="whatsapp-float"
       target="_blank"
       rel="noopener noreferrer"
@@ -22,6 +24,8 @@ function WhatsAppFloat() {
 }
 
 function Layout() {
+  const {pathname}=useLocation()
+  if(pathname==='/admin/delivery'||pathname==='/track-order') return <Outlet/>
   return (
     <>
       <SplashScreen />

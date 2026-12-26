@@ -1,76 +1,108 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
-
-const statusSteps = ['pending', 'confirmed', 'processing', 'shipped', 'delivered']
-const statusLabels = {
-  pending: 'Order Placed',
-  confirmed: 'Confirmed',
-  processing: 'Preparing',
-  shipped: 'On the Way',
-  delivered: 'Delivered',
-  cancelled: 'Cancelled'
-}
+import {useStoreContact} from '../hooks/useStoreContact'
+import DeliveryProgress,{states} from '../components/DeliveryProgress'
+import DestinationMap from '../components/DestinationMap'
+import { authHeaders, mapLink, paySentoo, whatsapp } from '../utils/delivery'
+import { useState, useEffect } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 
 function TrackOrder() {
-  const [orderNumber, setOrderNumber] = useState('')
+  const {chat}=useStoreContact()
+  const { state } = useLocation()
+  const initial = new URLSearchParams(location.search).get('order') || ''
+  const [orderNumber, setOrderNumber] = useState(initial)
+  const [paying, setPaying] = useState(false)
   const [order, setOrder] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
-  const handleSubmit = async (e) => {
-    e.preventDefault()
-    setError('')
-    setOrder(null)
-    setLoading(true)
-
+  const [query,setQuery]=useState(initial)
+  const [refresh,setRefresh]=useState(0)
+  const [issue,setIssue]=useState('missing')
+  const [receipt,setReceipt]=useState(()=>new URLSearchParams(location.hash.slice(1)).get('receipt'))
+  const [offline,setOffline]=useState(false)
+  async function consent(accept){
     try {
-      const res = await fetch(`/api/orders/track/${orderNumber.trim().toUpperCase()}`)
-      const data = await res.json()
-      if (!res.ok) {
-        setError(data.error || data.errors?.[0]?.msg || 'Order not found')
-      } else {
-        setOrder(data)
-      }
-    } catch {
-      setError('Network error. Please try again.')
-    } finally {
-      setLoading(false)
-    }
+      const result=await fetch('/api/orders/'+order.id+'/redelivery',{method:'POST',
+        headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify({accept,amount:Number(order.retryFee)})})
+      if(!result.ok) throw new Error()
+      setRefresh(n=>n+1)
+    } catch {setError('Please refresh and check the redelivery amount.')}
+  }
+  const pickup=order?.fulfilment==='pickup'
+  const handleSubmit=e=>{
+    e.preventDefault()
+    setQuery(orderNumber.trim().toUpperCase())
+    setRefresh(n=>n+1)
   }
 
-  const currentStepIndex = order ? statusSteps.indexOf(order.status) : -1
+  useEffect(()=>{
+    if (!query) return
+    let stopped=false, timer
+    setLoading(true)
+    setOrder(null)
+    async function check(){
+      try {
+        const headers=authHeaders()
+        if(receipt) headers['X-Receipt']=receipt
+        const res=await fetch('/api/orders/track/'+encodeURIComponent(query),{headers,cache:'no-store'})
+        const data=await res.json()
+        if(stopped) return
+        if(res.status>=500 || res.status===429) throw Error()
+        if(!res.ok) {
+          setOrder(null)
+          setError(data.error || 'Check your private link or sign in.')
+          return
+        }
+        if(receipt){
+          history.replaceState(history.state,'',location.pathname+location.search)
+          setReceipt(null)
+        }
+        setOffline(false)
+        setOrder(data)
+        setError('')
+        if(!['cancelled','delivered'].includes(data.status)) timer=setTimeout(check,20000)
+      } catch {
+        if(!stopped){setOffline(true);timer=setTimeout(check,10000)}
+      } finally { if(!stopped) setLoading(false) }
+    }
+    check()
+    return ()=>{stopped=true; clearTimeout(timer)}
+  },[query,refresh,receipt])
+
+  async function report(){
+    try {
+      const result=await fetch('/api/orders/'+order.id+'/issue',{method:'POST',
+        headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify({issue})})
+      if(!result.ok) throw new Error()
+      setRefresh(n=>n+1)
+    } catch {setError('Could not send your report. Contact the store.')}
+  }
+
+  const active = order && !['cancelled', 'delivered'].includes(order.status)
+  const retryLabels={proposed:'Pendiente de tu decisión',accepted:'Aceptado',declined:'Rechazado',paid:'Pagado',waived:'Sin cargo'}
+  const unpaid = !order?.readOnly && active && order.paymentStatus !== 'paid'
 
   return (
     <>
-      <div style={{ background: 'var(--cream-bg)', padding: '15px 0' }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px', fontSize: '13px' }}>
-          <Link to="/" style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>Home</Link>
-          <span style={{ margin: '0 10px', color: 'var(--text-tertiary)' }}>/</span>
-          <span style={{ color: 'var(--muted-gold)' }}>Track Order</span>
-        </div>
-      </div>
-      <section style={{ padding: '60px 0', minHeight: '60vh' }}>
-        <div style={{ maxWidth: '600px', margin: '0 auto', padding: '0 20px' }}>
-          <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '32px', textAlign: 'center', marginBottom: '10px' }}>
-            Track Your Order
-          </h1>
-          <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', marginBottom: '30px' }}>
-            Enter your order number to see the current status
-          </p>
-
+      <section style={{padding:'22px 14px',minHeight:'60vh',background:'#faf7f3'}}>
+        <div style={{maxWidth:540,margin:'auto'}}>
+          {!order && <>
+          <h1 style={{fontSize:26}}>Sigue tu pedido</h1>
+          <p>Abre el enlace privado que te enviamos o inicia sesión.</p>
+          {offline && <p>Sin conexión. Reintentando…</p>}
           <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '10px', marginBottom: '30px' }}>
             <input
               type="text"
               value={orderNumber}
               onChange={(e) => setOrderNumber(e.target.value)}
               placeholder="UNI-260323-0001"
-              style={{ flex: 1, padding: '14px 20px', border: '1px solid var(--border)', borderRadius: '8px', fontSize: '15px' }}
+              style={{ flex: 1, minWidth: 0, padding: '14px 10px', border: '1px solid var(--border)', borderRadius: '8px', fontSize: '15px' }}
               required
             />
             <button type="submit" className="btn-shop" style={{ padding: '14px 25px' }} disabled={loading}>
               {loading ? 'Checking...' : 'Track'}
             </button>
-          </form>
+          </form></>}
 
           {error && (
             <div style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
@@ -79,54 +111,52 @@ function TrackOrder() {
           )}
 
           {order && (
-            <div style={{ background: 'var(--white)', padding: '30px', borderRadius: '10px', boxShadow: '0 4px 20px rgba(0,0,0,0.08)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '25px' }}>
-                <div>
-                  <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>Order Number</p>
-                  <p style={{ fontSize: '18px', fontWeight: '600' }}>{order.orderNumber}</p>
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>Placed On</p>
-                  <p style={{ fontSize: '14px' }}>{new Date(order.createdAt).toLocaleDateString()}</p>
-                </div>
+            <div style={{background:'white',padding:16,borderRadius:18,boxShadow:'0 8px 26px #6543210a'}}>
+              <DeliveryProgress order={order} offline={offline}/>
+              {order.readOnly && <Link to="/login">Inicia sesión para ver el código y gestionar tu pedido</Link>}
+              <div style={{ display:'grid', gap:12, lineHeight:1.55 }}>
+                <strong>Pago · {{paid:'Confirmado',pending_delivery:'Al recoger',pending:'Pendiente',failed:'Fallido',cancelled:'Cancelado'}[order.paymentStatus]}
+                  {order.total != null && ' · XCG ' + order.total.toFixed(2)}</strong>
+                {unpaid && order.paymentMethod === 'sentoo' &&
+                  <>{state?.paymentError && <p role="alert">{state.paymentError}</p>}
+                  <button disabled={paying} className="btn-shop" onClick={async () => {
+                    setPaying(true)
+                    try { await paySentoo(order.id) } catch (err) { setError(err.message); setPaying(false) }
+                  }}>Continue with Sentoo</button></>}
+                {unpaid && ['bank_transfer','whatsapp'].includes(order.paymentMethod) &&
+                  <a className="btn-whatsapp" href={whatsapp('Please confirm payment details for ' + order.orderNumber + ', XCG ' + order.total.toFixed(2),chat)} target="_blank" rel="noreferrer">
+                    {order.paymentMethod === 'bank_transfer' ? 'Pedir datos bancarios · usa el número de pedido como referencia' : 'Confirm order via WhatsApp'} ↗
+                  </a>}
+                {order.reservedUntil && unpaid && <p>Payment hold until · Reserva hasta {new Date(order.reservedUntil).toLocaleString('en-GB',{timeZone:'America/Curacao'})} (Curaçao)</p>}
+                {active && order.code && <div style={{background:'#edf5f2',padding:14,borderRadius:8}}>
+                  <p>Receipt code · Código de entrega</p>
+                  <strong style={{letterSpacing:5,fontSize:22}}>{order.code}</strong>
+                  <p>Share only when receiving the package. · Compártelo solo al recibir.</p>
+                </div>}
+                {order.issue ? <p>Recibimos tu reporte</p> : !order.readOnly && order.status==='delivered' && <>
+                  <select value={issue} onChange={e=>setIssue(e.target.value)} aria-label="Report a problem">
+                    <option value="missing">Falta un artículo</option><option value="wrong">Artículo incorrecto</option>
+                    <option value="defective">Defectuoso</option><option value="damaged">Dañado</option>
+                    <option value="exchange">Solicitar cambio</option>
+                  </select>
+                  <button className="btn-outline" onClick={report}>Reportar un problema</button>
+                </>}
+                 {order.retryState && <section>
+                  <strong>Redelivery · Reentrega · XCG {order.retryFee} · {retryLabels[order.retryState]}</strong>
+                  {!order.readOnly && order.retryState==='proposed' && <><p>Separate payment after acceptance. No automatic charge. · Sin cobro automático.</p>
+                    <button className="btn-shop" onClick={()=>consent(true)}>Accept fee · Aceptar cargo</button>
+                    <button className="btn-outline" onClick={()=>consent(false)}>Decline · Rechazar</button></>}
+                </section>}
+                {order.status==='processing' && order.stage && <strong>{order.stage==='assigned'?'Assigned to route · En ruta programada':'Prepared · Preparado'}</strong>}
+                <details><summary>Historial del pedido</summary>
+                  {order.history?.map((e,i)=><p key={i}>{new Date(e.recorded_at).toLocaleString('en-GB',{timeZone:'America/Curacao'})} · {states[e.stage||e.status]} · {e.payment==='paid'?'Pagado':'Pago pendiente'} {retryLabels[e.retry_state]} {e.scheduled} {e.slot} {e.appointment?.slice(0,5)}</p>)}
+                </details>
+                {order.exception && <p>{{absent:'No encontramos a nadie para recibir.',address:'Necesitamos confirmar tu dirección.',unsafe:'Revisaremos la entrega contigo.',rescheduled:'Cambiamos tu horario.',expired:'Terminó el plazo para pagar.'}[order.exception]}</p>}
+                {active && !order.deliveryDate && <p>Te contactaremos para reprogramar.</p>}
+                {order.address && !order.driver && <DestinationMap address={order.address} />}
+                {order.address && <a href={mapLink(order.address)} target="_blank" rel="noreferrer">
+                  Ver destino · {order.address.street}, {order.address.area} ↗</a>}
               </div>
-
-              {order.status === 'cancelled' ? (
-                <div style={{ textAlign: 'center', padding: '20px', background: '#fdf2f2', borderRadius: '8px' }}>
-                  <i className="fas fa-times-circle" style={{ fontSize: '32px', color: '#dc3545', marginBottom: '10px' }}></i>
-                  <p style={{ fontWeight: '600', color: '#dc3545' }}>Order Cancelled</p>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', justifyContent: 'space-between', position: 'relative', margin: '20px 0' }}>
-                  {/* Progress line */}
-                  <div style={{ position: 'absolute', top: '15px', left: '25px', right: '25px', height: '3px', background: 'var(--border-light)' }}>
-                    <div style={{ width: `${Math.max(0, currentStepIndex) / (statusSteps.length - 1) * 100}%`, height: '100%', background: 'var(--muted-gold)', transition: 'width 0.5s' }}></div>
-                  </div>
-                  {statusSteps.map((step, i) => (
-                    <div key={step} style={{ textAlign: 'center', position: 'relative', zIndex: 1, flex: 1 }}>
-                      <div style={{
-                        width: '32px', height: '32px', borderRadius: '50%', margin: '0 auto 8px',
-                        background: i <= currentStepIndex ? 'var(--muted-gold)' : 'var(--border-light)',
-                        color: i <= currentStepIndex ? '#fff' : 'var(--text-tertiary)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px'
-                      }}>
-                        {i <= currentStepIndex ? <i className="fas fa-check"></i> : (i + 1)}
-                      </div>
-                      <p style={{ fontSize: '11px', color: i <= currentStepIndex ? 'var(--dark)' : 'var(--text-tertiary)' }}>
-                        {statusLabels[step]}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {order.deliveryDate && (
-                <div style={{ marginTop: '20px', padding: '15px', background: 'var(--cream-bg)', borderRadius: '8px', fontSize: '14px' }}>
-                  <i className="fas fa-calendar" style={{ color: 'var(--muted-gold)', marginRight: '8px' }}></i>
-                  Expected delivery: <strong>{order.deliveryDate}</strong>
-                  {order.deliveryTimeSlot && <span> ({order.deliveryTimeSlot})</span>}
-                </div>
-              )}
             </div>
           )}
         </div>

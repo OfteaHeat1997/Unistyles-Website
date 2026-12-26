@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getAccountHelpUrl } from '../utils/whatsapp'
 
 function Login() {
+  const { chat } = useStoreContact()
   const navigate = useNavigate()
   const location = useLocation()
-  const { login, isAuthenticated, error: authError, clearError } = useAuth()
+  const { user, login, isAuthenticated, error: authError, clearError } = useAuth()
   const [formData, setFormData] = useState({ email: '', password: '' })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -14,7 +16,7 @@ function Login() {
   // Redirect if already authenticated
   useEffect(() => {
     if (isAuthenticated) {
-      const from = location.state?.from?.pathname || '/'
+      const from = ['pack','driver'].includes(user?.role)?'/admin/delivery':location.state?.from?.pathname || '/'
       navigate(from, { replace: true })
     }
   }, [isAuthenticated, navigate, location])
@@ -40,8 +42,7 @@ function Login() {
       if (!result.success) {
         setError(result.error)
       } else {
-        // Navigate to previous page or home
-        const from = location.state?.from?.pathname || '/'
+        const from = ['pack','driver'].includes(result.user?.role)?'/admin/delivery':location.state?.from?.pathname || '/'
         navigate(from, { replace: true })
       }
     } catch (err) {
@@ -136,7 +137,7 @@ function Login() {
 
           <div style={{ marginTop: '25px', paddingTop: '25px', borderTop: '1px solid var(--border-light)' }}>
             <a
-              href={getAccountHelpUrl()}
+              href={getAccountHelpUrl(chat)}
               className="btn-whatsapp"
               target="_blank"
               rel="noopener noreferrer"

@@ -114,7 +114,7 @@ export const PAYMENT_METHODS = [
     enabled: true
   },
   {
-    id: 'bank',
+    id: 'bank_transfer',
     name: 'Bank Transfer',
     description: 'Transferencia bancaria directa',
     icon: 'fa-university',
@@ -124,7 +124,7 @@ export const PAYMENT_METHODS = [
 
 // Delivery zones live in the backend (table delivery_zones).
 // Use `useDeliveryZones` from src/hooks/useDeliveryZones.js to read them.
-export const DELIVERY_FALLBACK_THRESHOLD = 80
+export const DELIVERY_FALLBACK_THRESHOLD = 100
 
 // Currency
 export const CURRENCY = {

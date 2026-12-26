@@ -15,10 +15,10 @@ function Privacy() {
         <p style={{ color: 'var(--dark-warmth)', marginBottom: '15px' }}><em>Last updated: March 2026</em></p>
 
         <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>Information We Collect</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>When you create an account or place an order, we collect your name, email address, phone number, and delivery address. We also collect browsing data to improve your shopping experience.</p>
+        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>When you create an account or place an order, we collect your name, email address, phone number, delivery pin, address, recipient and order history. Keep guest links private. A guest cookie provides access for up to 30 days. We also collect browsing data to improve your shopping experience.</p>
 
         <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>How We Use Your Information</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Your information is used to process orders, send delivery updates via WhatsApp/email, and improve our services. We do not sell your personal data to third parties.</p>
+        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Your information is used to process orders, send delivery updates via WhatsApp/email, and improve our services. During an active delivery the driver may share a temporary position privately with the customer. A last location may remain visible for up to two minutes if the connection is lost. Tracking is limited to the active stop and expires after 15 minutes. We do not sell your personal data to third parties.</p>
 
         <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>Payment Security</h3>
         <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Payment processing is handled by Sentoo, a licensed payment provider. We do not store credit card details on our servers.</p>

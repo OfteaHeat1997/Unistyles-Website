@@ -55,6 +55,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test checkout, payments and delivery
+        run: node --test test/*.test.js integration/delivery.js
+        env:
+          DATABASE_URL: postgresql://unistyles:testpass@127.0.0.1:5432/unistyles_test
+
       - name: Initialize database
         run: psql -f ../../database/init.sql
         env:

@@ -1,7 +1,10 @@
+import { FreeMinimum } from '../hooks/useDeliveryZones'
 import { Link } from 'react-router-dom'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 
 function About() {
+  const { chat } = useStoreContact()
   return (
     <div className="about-page">
       {/* Hero Section */}
@@ -131,7 +134,7 @@ function About() {
                 </svg>
               </div>
               <h3>Island-Wide Delivery</h3>
-              <p>We deliver to your doorstep anywhere in Curacao, with free shipping on orders over XCG 80.</p>
+              <p>We deliver to your doorstep in covered areas of Curacao, with free shipping in eligible zones on orders from XCG <FreeMinimum />.</p>
             </div>
             <div className="value-card">
               <div className="value-icon">
@@ -192,7 +195,7 @@ function About() {
                 Explore Collection
               </Link>
               <a
-                href={getGeneralInquiryUrl()}
+                href={getGeneralInquiryUrl(chat)}
                 className="btn-secondary"
                 target="_blank"
                 rel="noopener noreferrer"

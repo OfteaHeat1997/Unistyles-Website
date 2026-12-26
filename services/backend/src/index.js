@@ -99,9 +99,10 @@ const limiter = rateLimit({
     legacyHeaders: false,
     skip: (req) => {
         // Bypass rate limiter for Sentoo webhook (external service, must always accept)
-        return req.path === '/api/payments/sentoo/webhook' && req.method === 'POST';
+        return req.path.startsWith('/admin/') || (req.path === '/payments/sentoo/webhook' && req.method === 'POST');
     }
 });
+app.use('/api/admin',rateLimit({windowMs:15*60000,max:600}));
 app.use('/api/', limiter);
 
 // Stricter rate limit for auth routes
@@ -239,13 +240,7 @@ const io = new SocketServer(server, {
 io.on('connection', (socket) => {
     logger.info('WebSocket client connected', { socketId: socket.id });
 
-    // Client joins a room for their order to receive payment updates
-    socket.on('join-order', (orderId) => {
-        if (orderId && typeof orderId === 'string') {
-            socket.join(`order:${orderId}`);
-            logger.info('Client joined order room', { socketId: socket.id, orderId });
-        }
-    });
+    // Private checkout status uses authenticated polling.
 
     socket.on('disconnect', () => {
         logger.info('WebSocket client disconnected', { socketId: socket.id });
@@ -254,6 +249,12 @@ io.on('connection', (socket) => {
 
 // Make io accessible to routes
 app.set('io', io);
+
+const expandRoutes = () => require('./utils/db').query('SELECT expand_routes()').catch(err=>logger.error('Calendar refresh failed',{code:err.code}));
+expandRoutes();
+setInterval(expandRoutes, 86400000).unref();
+const { expireReservations } = require('./services/fulfilment');
+setInterval(() => expireReservations().catch(err=>logger.error('Reservation release failed',{code:err.code})),60000).unref();
 
 server.listen(PORT, () => {
     logger.info(`Unistyles API Server started`, { port: PORT, mode: process.env.NODE_ENV || 'development' });

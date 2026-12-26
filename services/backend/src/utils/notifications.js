@@ -30,7 +30,7 @@ async function withRetry(fn, label, maxRetries = 3) {
 const transporter = nodemailer.createTransport({
     host: process.env.SMTP_HOST || 'smtp.gmail.com',
     port: process.env.SMTP_PORT || 587,
-    secure: false,
+    secure: Number(process.env.SMTP_PORT) === 465,
     auth: {
         user: process.env.SMTP_USER,
         pass: process.env.SMTP_PASSWORD
@@ -56,7 +56,10 @@ async function sendOrderConfirmation(order, items) {
         toEmail = result.rows[0]?.email;
     }
 
-    if (!toEmail) return;
+    if (!toEmail || !process.env.SMTP_USER) return;
+    const address = typeof order.shipping_address === 'string' ? JSON.parse(order.shipping_address) : order.shipping_address;
+    const tracking = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173')
+        + require('../middleware/orderAccess').privateLink(order);
 
     const itemsList = items.map(item =>
         `- ${item.productName} (${item.size || 'N/A'}, ${item.color || 'N/A'}) x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
@@ -65,12 +68,13 @@ async function sendOrderConfirmation(order, items) {
     const mailOptions = {
         from: process.env.EMAIL_FROM || 'Unistyles <info@unistylescuracao.com>',
         to: toEmail,
-        subject: `Order Confirmed - ${order.order_number}`,
+        subject: `Order Received - ${order.order_number}`,
         text: `
 Thank you for your order!
 
 Order Number: ${order.order_number}
 Status: ${order.status}
+Track delivery: ${tracking}
 Payment Method: ${order.payment_method}
 
 Items:
@@ -81,10 +85,10 @@ Delivery: XCG ${parseFloat(order.delivery_fee).toFixed(2)}
 Total: XCG ${parseFloat(order.total).toFixed(2)}
 
 Delivery Address:
-${JSON.parse(order.shipping_address).name}
-${JSON.parse(order.shipping_address).street}
-${JSON.parse(order.shipping_address).area || ''}
-${JSON.parse(order.shipping_address).city}
+${address.name}
+${address.street}
+${address.area || ''}
+${address.city}
 
 ${order.delivery_date ? `Delivery Date: ${order.delivery_date}` : ''}
 ${order.delivery_time_slot ? `Time Slot: ${order.delivery_time_slot}` : ''}
@@ -109,12 +113,13 @@ Thank you for shopping with Unistyles!
 <body>
     <div class="header">
         <h1>UNISTYLES</h1>
-        <p>Order Confirmation</p>
+        <p>Order received</p>
     </div>
     <div class="content">
         <h2>Thank you for your order!</h2>
         <div class="order-box">
             <p><strong>Order Number:</strong> ${order.order_number}</p>
+            <p><a href="${tracking}">Track delivery and payment</a></p>
             <p><strong>Payment Method:</strong> ${order.payment_method}</p>
             <hr>
             <p><strong>Items:</strong></p>
@@ -126,7 +131,7 @@ Thank you for shopping with Unistyles!
             <p>Delivery: XCG ${parseFloat(order.delivery_fee).toFixed(2)}</p>
             <p class="total">Total: XCG ${parseFloat(order.total).toFixed(2)}</p>
         </div>
-        <a href="https://wa.me/${process.env.WHATSAPP_NUMBER?.replace('+', '')}" class="whatsapp">Contact us on WhatsApp</a>
+        <a href="https://wa.me/${WHATSAPP_NUMBER.replace('+', '')}" class="whatsapp">Contact us on WhatsApp</a>
     </div>
 </body>
 </html>
@@ -223,6 +228,8 @@ async function sendWhatsAppNotification(order, items) {
         ? JSON.parse(order.shipping_address)
         : order.shipping_address;
 
+    const trackingLink = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173')
+        + require('../middleware/orderAccess').privateLink(order);
     // Owner notification message
     const ownerMessage = `🛒 *NUEVO PEDIDO*
 
@@ -253,8 +260,12 @@ ${order.delivery_date ? `\n📅 Fecha: ${order.delivery_date}` : ''}${order.deli
         await whatsapp.sendTextMessage(WHATSAPP_NUMBER, ownerMessage);
 
         // Send confirmation to customer using template message (higher delivery rate)
-        const customerPhone = order.guest_phone || shippingAddress.phone;
+        const customerPhone = shippingAddress?.whatsapp || order.guest_phone || shippingAddress.phone;
         if (customerPhone) {
+            if (order.fulfilment === 'pickup') {
+                await whatsapp.sendTextMessage(customerPhone,'Unistyles · Pickup · '+order.order_number+' · '+trackingLink);
+                return {sent:true};
+            }
             // Try template first, fall back to free-form
             const templateSent = await whatsapp.sendTemplateMessage(customerPhone, 'order_confirmation', [
                 {
@@ -269,8 +280,11 @@ ${order.delivery_date ? `\n📅 Fecha: ${order.delivery_date}` : ''}${order.deli
 
             // Fallback to free-form if template not approved yet
             if (!templateSent) {
-                const customerMessage = `✅ *Unistyles Curacao*\n\nBo order *#${order.order_number}* a wordo konfirmá!\n\n📦 *Produktonan:*\n${itemsList}\n\n💰 *Total:* XCG ${parseFloat(order.total).toFixed(2)}\n📍 *Entrega na:* ${shippingAddress.street}, ${shippingAddress.city}\n\nDanki pa bo kompra! Nos lo kontaktabo pronto pa konfirmá entrega. 🙏`;
+                const customerMessage = `✅ *Unistyles Curacao*\n\nNos a risibí bo order *#${order.order_number}*.\n\n📦 *Produktonan:*\n${itemsList}\n\n💰 *Total:* XCG ${parseFloat(order.total).toFixed(2)}\n📍 *Entrega na:* ${shippingAddress.street}, ${shippingAddress.city}\n\nDanki pa bo kompra! Nos lo kontaktabo pronto pa konfirmá entrega. 🙏`;
                 await whatsapp.sendTextMessage(customerPhone, customerMessage);
+            }
+            if (!order.user_id) {
+                await whatsapp.sendTextMessage(customerPhone,trackingLink);
             }
         }
 
@@ -283,7 +297,7 @@ ${order.delivery_date ? `\n📅 Fecha: ${order.delivery_date}` : ''}${order.deli
 
     const encodedMessage = encodeURIComponent(ownerMessage);
     const whatsappLink = `https://wa.me/${WHATSAPP_NUMBER.replace('+', '')}?text=${encodedMessage}`;
-    console.log(`[WhatsApp] Quick link: ${whatsappLink}`);
+
 
     return { message: ownerMessage, whatsappLink };
 }
@@ -301,10 +315,20 @@ async function sendOrderStatusUpdate(order, newStatus) {
         ? JSON.parse(order.shipping_address)
         : order.shipping_address;
 
-    const customerPhone = order.guest_phone || shippingAddress?.phone;
+    const customerPhone = shippingAddress?.whatsapp || order.guest_phone || shippingAddress?.phone;
     if (!customerPhone) {
         console.log('[WhatsApp] No customer phone for status update');
         return null;
+    }
+
+    if (order.fulfilment==='pickup') {
+        const label = {shipped:'Ready for pickup',delivered:'Collected',scheduled:'Pickup scheduled'}[newStatus] || newStatus;
+        return whatsapp.sendTextMessage(customerPhone,'Unistyles · '+order.order_number+' · '+label+' · '+shippingAddress.street+' '+(order.delivery_time_slot||''));
+    }
+    if (newStatus === 'scheduled') {
+        return whatsapp.sendTextMessage(customerPhone,
+            'Unistyles · ' + order.order_number + ' · Delivery in Curaçao: ' +
+            order.delivery_date + ' · ' + order.delivery_time_slot + '. Please confirm availability.');
     }
 
     // Try template messages first for status updates (higher delivery rate)
@@ -377,6 +401,7 @@ function getWhatsAppLink(customMessage) {
 }
 
 module.exports = {
+    transporter,
     sendOrderConfirmation,
     sendWhatsAppNotification,
     sendOrderStatusUpdate,

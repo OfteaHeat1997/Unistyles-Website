@@ -3,9 +3,11 @@ import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getProductInquiryUrl } from '../utils/whatsapp'
 
 function QuickViewModal({ product, isOpen, onClose }) {
+  const { chat } = useStoreContact()
   const [quantity, setQuantity] = useState(1)
   const [selectedSize, setSelectedSize] = useState(product?.size || '')
   const [selectedColor, setSelectedColor] = useState(product?.color || '')
@@ -29,7 +31,7 @@ function QuickViewModal({ product, isOpen, onClose }) {
     onClose()
   }
 
-  const whatsappUrl = getProductInquiryUrl({ name: product.name, ref: product.ref, size: selectedSize, color: selectedColor })
+  const whatsappUrl = getProductInquiryUrl({ name: product.name, ref: product.ref, size: selectedSize, color: selectedColor }, chat)
 
   // Available sizes based on category
   const sizes = product.size

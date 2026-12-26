@@ -10,31 +10,20 @@ const db = require('../utils/db');
 
 // Internal helpers ---------------------------------------------------------
 
-async function getFreeShippingThreshold() {
-    const result = await db.query(
-        "SELECT value FROM settings WHERE key = 'free_delivery_threshold'"
-    );
-    return parseFloat(result.rows[0]?.value ?? 80);
+async function getFreeShippingThreshold(client = db) {
+    const { rows } = await client.query("SELECT value FROM settings WHERE key='free_delivery_threshold'");
+    return Number(rows[0]?.value ?? 100);
 }
 
-async function getZoneByArea(area) {
-    if (!area) return null;
-    const result = await db.query(
-        `SELECT id, slug, name, fee, free_threshold, estimated_days, color
-         FROM delivery_zones
-         WHERE is_active = true
-           AND EXISTS (
-             SELECT 1 FROM jsonb_array_elements(neighborhoods) n
-             WHERE LOWER(n->>'name') = LOWER($1)
-           )
-         LIMIT 1`,
-        [area]
-    );
-    return result.rows[0] || null;
-}
+const { zoneAt, runs } = require('../services/fulfilment');
+router.post('/quote', asyncHandler(async(req,res)=>{
+    const zone = await zoneAt(req.body);
+    const windows = await runs();
+    const policy=(await db.query("SELECT value FROM settings WHERE key='dispatch_policy'")).rows[0].value;
+    res.set('Cache-Control','no-store').json({zone,policy, runs:windows.filter(r=>r.area==='pickup'||r.area===zone?.slug),
+        threshold:await getFreeShippingThreshold()});
+}));
 
-// Exported for orders.js
-router.getZoneByArea = getZoneByArea;
 router.getFreeShippingThreshold = getFreeShippingThreshold;
 
 // ===========================================
@@ -44,22 +33,23 @@ router.getFreeShippingThreshold = getFreeShippingThreshold;
 router.get('/zones', asyncHandler(async (req, res) => {
     const [zonesResult, threshold] = await Promise.all([
         db.query(
-            `SELECT id, slug, name, fee, free_threshold, estimated_days, color, sort_order, neighborhoods
+            `SELECT id, slug, name, fee, free_enabled, free_threshold, estimated_days, color, sort_order, neighborhoods
              FROM delivery_zones
-             WHERE is_active = true
+             WHERE is_active = true AND (slug IN ('near','far','bandabou') OR slug LIKE 'custom-%')
              ORDER BY sort_order ASC, id ASC`
         ),
         getFreeShippingThreshold()
     ]);
 
     res.json({
+        policy:(await db.query("SELECT value FROM settings WHERE key='dispatch_policy'")).rows[0].value,
         freeShippingThreshold: threshold,
         zones: zonesResult.rows.map(z => ({
             id: z.id,
             slug: z.slug,
             name: z.name,
             fee: parseFloat(z.fee),
-            freeThreshold: z.free_threshold !== null ? parseFloat(z.free_threshold) : threshold,
+            freeThreshold: z.free_enabled ? threshold : null,
             estimatedDays: z.estimated_days,
             color: z.color,
             sortOrder: z.sort_order,
@@ -69,12 +59,11 @@ router.get('/zones', asyncHandler(async (req, res) => {
 }));
 
 // ===========================================
-// GET /api/delivery/calculate?area=Willemstad&subtotal=120
+// GET /api/delivery/calculate?lat=12.1&lng=-68.9&subtotal=120
 // Returns the actual fee a customer would pay.
 // ===========================================
 router.get('/calculate',
     [
-        query('area').isString().trim().notEmpty().withMessage('area is required'),
         query('subtotal').isFloat({ min: 0 }).withMessage('subtotal must be a positive number')
     ],
     asyncHandler(async (req, res) => {
@@ -87,22 +76,17 @@ router.get('/calculate',
         const subtotal = parseFloat(req.query.subtotal);
 
         const [zone, threshold] = await Promise.all([
-            getZoneByArea(area),
+            zoneAt({lat:Number(req.query.lat),lng:Number(req.query.lng)}),
             getFreeShippingThreshold()
         ]);
 
         if (!zone) {
-            return res.status(404).json({
-                error: `No delivery zone found for area "${area}"`,
-                area
-            });
+            const free = false;
+            return res.json({ area, zone: null, fee: free ? 0 : null, requiresConfirmation: true,
+                freeShippingThreshold: threshold, qualifiesForFreeShipping: free });
         }
-
         const baseFee = parseFloat(zone.fee);
-        const effectiveThreshold = zone.free_threshold !== null
-            ? parseFloat(zone.free_threshold)
-            : threshold;
-        const qualifiesForFreeShipping = subtotal >= effectiveThreshold;
+        const qualifiesForFreeShipping = zone.free_enabled && subtotal >= threshold;
         const fee = qualifiesForFreeShipping ? 0 : baseFee;
 
         res.json({
@@ -116,7 +100,7 @@ router.get('/calculate',
             },
             baseFee,
             fee,
-            freeShippingThreshold: effectiveThreshold,
+            freeShippingThreshold: threshold,
             qualifiesForFreeShipping
         });
     })

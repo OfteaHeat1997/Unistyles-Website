@@ -17,6 +17,7 @@ COPY . .
 # a rebuild. Coolify passes these as Build-time Environment Variables.
 ARG VITE_API_URL=http://localhost:3000
 ARG VITE_DIRECTUS_URL=http://localhost:8055
+ARG VITE_MAP_TILES
 ARG VITE_USE_CMS=true
 
 ENV VITE_API_URL=$VITE_API_URL
@@ -31,6 +32,7 @@ FROM nginx:alpine
 RUN rm /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
+RUN chmod -R a+rX /usr/share/nginx/html
 
 EXPOSE 80
 

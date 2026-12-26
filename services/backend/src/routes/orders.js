@@ -7,6 +7,11 @@ const router = express.Router();
 const { body, param, query, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { optionalAuth, authenticate } = require('../middleware/auth');
+const { issueGuestCookie, ownsOrder } = require('../middleware/orderAccess');
+const { zoneAt, reserveVariant, restoreStock } = require('../services/fulfilment');
+const { randomInt } = require('node:crypto');
+const { getFreeShippingThreshold } = require('./delivery');
+const sentoo = require('../services/sentoo');
 const db = require('../utils/db');
 const { sendOrderConfirmation, sendWhatsAppNotification, sendOrderStatusUpdate } = require('../utils/notifications');
 
@@ -16,14 +21,33 @@ const { sendOrderConfirmation, sendWhatsAppNotification, sendOrderStatusUpdate }
 // ===========================================
 router.post('/',
     optionalAuth,
+    (req,res,next)=>{
+        if (req.body.fulfilment==='pickup') {
+            const { name,phone }=req.body.shippingAddress || {};
+            req.body.shippingAddress={name,phone,street:'Pickup',city:'Curaçao',area:'Pickup'};
+        }
+        next();
+    },
     [
+        body('guestEmail').optional().isEmail(),
+        body('fulfilment').isIn(['pickup','delivery']),
+        body('runId').isInt({min:1}).toInt(),
+        body('expectedTotal').isFloat({min:0}).toFloat(),
         body('items').isArray({ min: 1 }).withMessage('At least one item required'),
-        body('paymentMethod').isIn(['cod', 'sentoo', 'bank_transfer', 'card', 'whatsapp']),
-        body('shippingAddress.name').notEmpty(),
-        body('shippingAddress.phone').notEmpty(),
-        body('shippingAddress.street').notEmpty(),
+        body('items.*.quantity').isInt({ min: 1, max: 999 }).toInt(),
+        body('items.*.productId').isInt({ min: 1 }),
+        body('shippingAddress.area').isString().trim().notEmpty(),
+        body('paymentMethod').isIn(['cod', 'sentoo', 'bank_transfer', 'whatsapp']),
+        body('shippingAddress.name').isString().trim().notEmpty(),
+        body('shippingAddress.phone').isString().trim().matches(/^\+?[0-9 ()-]{7,20}$/)
+            .custom(v=>/^\d{7,15}$/.test(v.replace(/\D/g,''))),
+        body('shippingAddress.whatsapp').optional().isString().matches(/^[+]?[0-9]{7,15}$/),
+        body('shippingAddress.street').isString().trim().notEmpty(),
         body('shippingAddress.city').notEmpty(),
-        body('deliveryTimeSlot').optional()
+        body('shippingAddress.lat').optional({ nullable: true }).isFloat({ min: 12, max: 12.45 }).toFloat(),
+        body('shippingAddress.lng').optional({ nullable: true }).isFloat({ min: -69.25, max: -68.7 }).toFloat(),
+        body('notes').optional({ nullable: true }).isString(),
+        body('shippingAddress.landmark').optional({ nullable: true }).isString()
     ],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
@@ -31,16 +55,16 @@ router.post('/',
             return res.status(400).json({ errors: errors.array() });
         }
 
+        if (req.headers.authorization && !req.user) {
+            return res.status(401).json({ error: 'Session expired. Sign in again before ordering.' });
+        }
+
         const {
             items,
             paymentMethod,
             shippingAddress,
-            deliveryDate,
-            deliveryTimeSlot,
             notes,
             guestEmail,
-            guestPhone,
-            guestName,
             couponCode
         } = req.body;
 
@@ -48,6 +72,11 @@ router.post('/',
         // Use a DB transaction with row-level locking
         // to prevent two customers from buying the last item
         // ===========================================
+        if (paymentMethod === 'sentoo' && !sentoo.isConfigured())
+            return res.status(503).json({ error: 'Sentoo unavailable. Please choose another method.' });
+        const pickup = req.body.fulfilment==='pickup';
+        if (!pickup && (paymentMethod==='cod' || !shippingAddress.landmark?.trim()))
+            return res.status(400).json({error:'Delivery requires prepayment and a landmark.'});
         const client = await db.getClient();
 
         let order;
@@ -55,12 +84,25 @@ router.post('/',
 
         try {
             await client.query('BEGIN');
+            const channel=req.body.channel || 'web';
+            if(channel!=='web' && (!['WhatsApp','Facebook','Instagram','Direct'].includes(channel) ||
+                !req.user || !(await client.query('SELECT id FROM users WHERE id=$1 AND is_admin',[req.user.id])).rowCount))
+                throw {statusCode:403,message:'Staff only'};
+            await client.query("SELECT set_config('app.actor',$1,true)",[req.user?.id || 'guest']);
+            const key=req.body.checkoutKey;
+            if(typeof key!=='string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(key))
+                throw {statusCode:400,message:'Refresh checkout and try again.'};
+            await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[key]);
+            if((await client.query('SELECT 1 FROM orders WHERE checkout_key=$1',[key])).rowCount)
+                throw {statusCode:409,message:'Order already placed. Check your confirmation before ordering again.'};
+
 
             // Lock the product rows we need (SELECT FOR UPDATE)
             // This makes other checkout requests wait until we're done
             const productIds = items.map(item => item.productId);
             const products = await client.query(
-                'SELECT id, ref, name, price, in_stock, stock_quantity, image, legacy_image FROM products WHERE id = ANY($1) FOR UPDATE',
+                `SELECT id, ref, name, price, in_stock, stock_quantity, image, legacy_image,
+                    to_jsonb(products)->>'brand' AS brand,to_jsonb(products)->>'cost_price' AS cost_price,to_jsonb(products)->'variants' AS variants FROM products WHERE id = ANY($1) ORDER BY id FOR UPDATE`,
                 [productIds]
             );
 
@@ -83,6 +125,7 @@ router.post('/',
                     throw { statusCode: 400, message: `Not enough stock for ${product.name}. Available: ${product.stock_quantity}` };
                 }
 
+                const variant=reserveVariant(product,item);
                 const itemPrice = parseFloat(product.price);
                 subtotal += itemPrice * item.quantity;
 
@@ -90,7 +133,8 @@ router.post('/',
                     productId: product.id,
                     variantId: item.variantId || null,
                     productName: product.name,
-                    productSku: product.ref || '',
+                    productSku: variant?.sku || product.ref || '',
+                    brand:product.brand,unitCost:product.cost_price,reservedVariant: !!variant,
                     quantity: item.quantity,
                     price: itemPrice,
                     size: item.size || null,
@@ -99,48 +143,9 @@ router.post('/',
                 });
             }
 
-            // Resolve delivery fee from the zone matching shippingAddress.area.
-            // Each zone may override the global free-shipping threshold.
-            const thresholdResult = await client.query(
-                "SELECT value FROM settings WHERE key = 'free_delivery_threshold'"
-            );
-            const globalThreshold = parseFloat(thresholdResult.rows[0]?.value || 0);
-
-            const areaName = shippingAddress.area || shippingAddress.city || null;
-            let zoneId = null;
-            let zoneFee = 0;
-            let zoneThreshold = globalThreshold;
-
-            if (areaName) {
-                const zoneResult = await client.query(
-                    `SELECT id, fee, free_threshold FROM delivery_zones
-                     WHERE is_active = true
-                       AND EXISTS (
-                         SELECT 1 FROM jsonb_array_elements(neighborhoods) n
-                         WHERE LOWER(n->>'name') = LOWER($1)
-                       )
-                     LIMIT 1`,
-                    [areaName]
-                );
-                if (zoneResult.rows.length > 0) {
-                    zoneId = zoneResult.rows[0].id;
-                    zoneFee = parseFloat(zoneResult.rows[0].fee);
-                    if (zoneResult.rows[0].free_threshold !== null) {
-                        zoneThreshold = parseFloat(zoneResult.rows[0].free_threshold);
-                    }
-                } else {
-                    // Unknown area — reject so we never undercharge silently
-                    throw {
-                        statusCode: 400,
-                        message: `Delivery area "${areaName}" is not covered. Please contact us via WhatsApp.`
-                    };
-                }
-            }
-
-            const deliveryFee = subtotal >= zoneThreshold ? 0 : zoneFee;
-
             // Apply coupon discount if provided (atomic with FOR UPDATE to prevent race conditions)
             let discount = 0;
+            let couponId = null;
             if (couponCode) {
                 const couponResult = await client.query(
                     'SELECT * FROM coupons WHERE UPPER(code) = UPPER($1) AND is_active = true FOR UPDATE',
@@ -156,6 +161,7 @@ router.post('/',
                                     (!coupon.min_order_amount || subtotal >= parseFloat(coupon.min_order_amount));
 
                     if (isValid) {
+                        couponId = coupon.id;
                         if (coupon.discount_type === 'percentage') {
                             discount = subtotal * (parseFloat(coupon.discount_value) / 100);
                             if (coupon.max_discount && discount > parseFloat(coupon.max_discount)) {
@@ -175,35 +181,51 @@ router.post('/',
                 }
             }
 
-            const total = subtotal + deliveryFee - discount;
+            if (couponCode && !discount)
+                throw { statusCode: 409, message: 'Coupon no longer available. Remove it and review your total.' };
+            discount = Number(discount.toFixed(2));
+            const net = Number((subtotal - discount).toFixed(2));
+            const zone = pickup ? null : await zoneAt(shippingAddress, client);
+            if (!pickup && !zone) throw { statusCode:422, message:'Pin outside confirmed coverage. Contact us for a quote.' };
+            if (zone) shippingAddress.area=zone.name;
+            const zoneId = zone?.id || null;
+            const free = zone?.free_enabled && net >= await getFreeShippingThreshold(client);
+            const deliveryFee = pickup || free ? 0 : Number(zone.fee);
+            const total = Number((net + deliveryFee).toFixed(2));
+            if (req.body.expectedTotal !== undefined && req.body.expectedTotal !== total)
+                throw { statusCode: 409, message: 'Price or discount changed. Refresh your cart before paying.' };
+            if (paymentMethod === 'sentoo' && total < 1)
+                throw { statusCode: 400, message: 'Sentoo requires at least XCG 1.' };
+            const paymentStatus = paymentMethod === 'cod' ? 'pending_delivery' : 'pending';
+            const status = ['bank_transfer', 'sentoo'].includes(paymentMethod) ? 'awaiting_payment' : 'pending';
 
             // Create order
             const orderResult = await client.query(`
                 INSERT INTO orders (
                     user_id, guest_email, guest_phone, guest_name,
                     payment_method, subtotal, delivery_fee, discount, total,
-                    shipping_address, delivery_date, delivery_time_slot, notes,
-                    delivery_zone_id, delivery_lat, delivery_lng
+                    shipping_address, status, payment_status, notes,
+                    delivery_zone_id, delivery_lat, delivery_lng, fulfilment, run_id, reserved_until, coupon_id, handoff_code, checkout_key, channel
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, CASE WHEN $5::varchar='cod' THEN NULL ELSE NOW()+interval '30 minutes' END, $19, $20, $21, $22)
                 RETURNING *
             `, [
-                req.user?.id || null,
+                channel==='web' ? req.user?.id || null : null,
                 guestEmail || null,
-                guestPhone || shippingAddress.phone,
-                guestName || shippingAddress.name,
+                shippingAddress.phone,
+                shippingAddress.name,
                 paymentMethod,
                 subtotal,
                 deliveryFee,
                 discount,
                 total,
                 JSON.stringify(shippingAddress),
-                deliveryDate || null,
-                deliveryTimeSlot || null,
+                status,
+                paymentStatus,
                 notes || null,
                 zoneId,
                 shippingAddress.lat || null,
-                shippingAddress.lng || null
+                shippingAddress.lng || null, req.body.fulfilment, req.body.runId, couponId, String(randomInt(100000,1000000)), key,channel
             ]);
 
             order = orderResult.rows[0];
@@ -213,9 +235,9 @@ router.post('/',
                 await client.query(`
                     INSERT INTO order_items (
                         order_id, product_id, variant_id, product_name,
-                        product_sku, quantity, price, size, color, image_url
+                        product_sku, quantity, price, size, color, image_url, reserved_variant,brand,unit_cost
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,$12,$13)
                 `, [
                     order.id,
                     item.productId,
@@ -226,7 +248,7 @@ router.post('/',
                     item.price,
                     item.size,
                     item.color,
-                    item.imageUrl
+                    item.imageUrl, item.reservedVariant,item.brand,item.unitCost
                 ]);
 
                 // Deduct stock and verify it doesn't go negative
@@ -243,11 +265,15 @@ router.post('/',
                 }
             }
 
+            for (const product of products.rows) {
+                if (product.variantChanged)
+                    await client.query('UPDATE products SET variants=$1 WHERE id=$2',[JSON.stringify(product.variants),product.id]);
+            }
             // Create initial payment record
             await client.query(`
-                INSERT INTO payments (order_id, method, amount)
-                VALUES ($1, $2, $3)
-            `, [order.id, paymentMethod, total]);
+                INSERT INTO payments (order_id, method, amount, status, transaction_id)
+                VALUES ($1, $2, $3, $4, $5)
+            `, [order.id, paymentMethod, total, paymentStatus, paymentMethod === 'bank_transfer' ? order.order_number : null]);
 
             // All good — commit the transaction
             await client.query('COMMIT');
@@ -264,10 +290,11 @@ router.post('/',
             client.release();
         }
 
-        // Send notifications (async, don't wait)
+        // Send notifications without blocking checkout.
         sendOrderConfirmation(order, orderItems).catch(console.error);
         sendWhatsAppNotification(order, orderItems).catch(console.error);
 
+        if(!req.body.channel || req.body.channel==='web') issueGuestCookie(res, order);
         res.status(201).json({
             message: 'Order created successfully',
             order: {
@@ -279,7 +306,7 @@ router.post('/',
                 subtotal: parseFloat(order.subtotal),
                 deliveryFee: parseFloat(order.delivery_fee),
                 total: parseFloat(order.total),
-                items: orderItems,
+                items: orderItems.map(({unitCost,reservedVariant,...item})=>item),
                 shippingAddress: typeof order.shipping_address === 'string' ? JSON.parse(order.shipping_address) : order.shipping_address,
                 deliveryDate: order.delivery_date,
                 deliveryTimeSlot: order.delivery_time_slot,
@@ -370,7 +397,8 @@ router.get('/:id',
     const order = result.rows[0];
 
     // Check authorization — re-verify admin from DB (don't trust JWT claim)
-    if (req.user && order.user_id !== req.user.id) {
+    if (!ownsOrder(req, order)) {
+        if (!req.user) return res.status(403).json({ error: 'Order access required' });
         const adminCheck = await db.query('SELECT is_admin FROM users WHERE id = $1', [req.user.id]);
         if (!adminCheck.rows[0]?.is_admin) {
             return res.status(403).json({ error: 'Not authorized' });
@@ -424,9 +452,9 @@ router.get('/:id',
 
 // ===========================================
 // GET /api/orders/track/:orderNumber
-// Track order by order number (public)
+// Private tracking for the owner or guest receipt holder
 // ===========================================
-router.get('/track/:orderNumber',
+router.get('/track/:orderNumber', optionalAuth,
     [param('orderNumber').matches(/^UNI-\d{6}-\d{4}$/).withMessage('Invalid order number format')],
     asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -434,24 +462,30 @@ router.get('/track/:orderNumber',
         return res.status(400).json({ errors: errors.array() });
     }
     const { orderNumber } = req.params;
+    res.set('Cache-Control', 'private, no-store');
 
     // Use exact match (=) NOT LIKE to prevent wildcard attacks
     const result = await db.query(
-        'SELECT id, order_number, status, payment_status, delivery_date, delivery_time_slot, created_at FROM orders WHERE order_number = $1',
+        'SELECT id, user_id, fulfilment, packing_stage,retry_state,retry_fee, dispatch_decision, appointment, exception, (SELECT closed FROM run_calendar WHERE id=orders.run_id) AS closed, handoff_code, customer_issue, reserved_until, shipping_address, total, payment_method, order_number, status, payment_status, delivery_date::text, delivery_time_slot, created_at FROM orders WHERE order_number = $1',
         [orderNumber]
     );
 
-    if (result.rows.length === 0) {
-        return res.status(404).json({ error: 'Order not found' });
-    }
-
     const order = result.rows[0];
-
+    const readOnly=order && !ownsOrder(req,order);
+    if (!order || (readOnly && !require('../middleware/orderAccess').viewLink(req,res,order))) return res.status(404).json({error:'Sign in or use the private order link.'});
+    if (req.get('X-Receipt') && !readOnly) issueGuestCookie(res,order);
+    const driver=order.status==='shipped' && !order.closed && order.fulfilment==='delivery'
+        ? await require('../services/tracking').position(order.id).catch(()=>null) : null;
+    const history=await db.query('SELECT recorded_at,stage,retry_fee,retry_state,status,payment,scheduled::text,slot,exception,decision,appointment FROM fulfilment_events WHERE order_id=$1 ORDER BY id',[order.id]);
     res.json({
+        stage:order.packing_stage,retryState:order.retry_state,retryFee:order.retry_fee,decision:order.dispatch_decision, appointment:order.closed?null:order.appointment, driver,readOnly,
+        address:order.shipping_address, total:Number(order.total), paymentMethod:order.payment_method, id:order.id,
+        fulfilment:order.fulfilment, exception:order.closed ? 'reschedule' : order.exception, history:history.rows, issue:order.customer_issue,
+        code:readOnly || ['cancelled','delivered'].includes(order.status)?null:order.handoff_code, reservedUntil:order.reserved_until,
         orderNumber: order.order_number,
         status: order.status,
         paymentStatus: order.payment_status,
-        deliveryDate: order.delivery_date,
+        deliveryDate: order.closed ? null : order.delivery_date,
         deliveryTimeSlot: order.delivery_time_slot,
         createdAt: order.created_at
     });
@@ -480,7 +514,8 @@ router.put('/:id/cancel',
     const order = orderResult.rows[0];
 
     // Check authorization
-    if (req.user && order.user_id !== req.user.id && !req.user.isAdmin) {
+    if (!ownsOrder(req, order) && !(req.user && (await db.query(
+        'SELECT is_admin FROM users WHERE id=$1', [req.user.id])).rows[0]?.is_admin)) {
         return res.status(403).json({ error: 'Not authorized' });
     }
 
@@ -497,28 +532,25 @@ router.put('/:id/cancel',
     try {
         await client.query('BEGIN');
 
-        // Update order status
-        await client.query(
-            'UPDATE orders SET status = $1, payment_status = $2, updated_at = NOW() WHERE id = $3',
-            ['cancelled', 'refunded', id]
-        );
+        await client.query("SELECT set_config('app.actor',$1,true)",[req.user?.id || 'guest']);
+        // Wait for any in-flight Sentoo initialization before checking its transaction.
+        await client.query('SELECT id FROM orders WHERE id=$1 FOR UPDATE', [id]);
+        const changed = await client.query(`UPDATE orders SET status='cancelled', payment_status='cancelled'
+            WHERE id=$1 AND status=ANY($2) AND payment_status IN ('pending','pending_delivery','failed')
+            AND NOT EXISTS (SELECT 1 FROM payments WHERE order_id=$1 AND method='sentoo' AND transaction_id IS NOT NULL AND status <> 'failed')
+            RETURNING id`, [id, cancellableStatuses]);
+        if (!changed.rowCount) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: 'Check payment or contact the store before cancelling.' });
+        }
 
         // Update payment status
         await client.query(
             'UPDATE payments SET status = $1, updated_at = NOW() WHERE order_id = $2',
-            ['refunded', id]
+            ['cancelled', id]
         );
 
-        // Restore stock for each order item
-        const items = await client.query('SELECT product_id, quantity FROM order_items WHERE order_id = $1', [id]);
-        for (const item of items.rows) {
-            await client.query(`
-                UPDATE products
-                SET stock_quantity = stock_quantity + $1,
-                    in_stock = true
-                WHERE id = $2
-            `, [item.quantity, item.product_id]);
-        }
+        await restoreStock(client,id);
 
         await client.query('COMMIT');
     } catch (err) {
@@ -536,6 +568,25 @@ router.put('/:id/cancel',
         orderNumber: order.order_number,
         status: 'cancelled'
     });
+}));
+
+router.post('/:id/redelivery',optionalAuth,asyncHandler(async(req,res)=>{
+    const {rows:[order]}=await db.query('SELECT id,user_id FROM orders WHERE id=$1',[req.params.id]);
+    if (!order || !ownsOrder(req,order)) return res.sendStatus(404);
+    const {accept,amount}=req.body;
+    if(typeof accept!=='boolean'||!Number.isFinite(amount)) return res.sendStatus(400);
+    const result=await db.query(`UPDATE orders SET retry_state=$2 WHERE id=$1 AND retry_state='proposed'
+        AND retry_fee=$3 AND status='processing'`,[order.id,accept?'accepted':'declined',amount]);
+    res.sendStatus(result.rowCount ? 200 : 409);
+}));
+
+router.post('/:id/issue',optionalAuth,asyncHandler(async(req,res)=>{
+    const issue=req.body.issue;
+    if (!['missing','wrong','damaged','defective','exchange'].includes(issue)) return res.sendStatus(400);
+    const {rows:[order]}=await db.query('SELECT id,user_id FROM orders WHERE id=$1',[req.params.id]);
+    if (!order || !ownsOrder(req,order)) return res.sendStatus(404);
+    const result=await db.query("UPDATE orders SET customer_issue=$2 WHERE id=$1 AND status='delivered' AND customer_issue IS NULL",[order.id,issue]);
+    res.sendStatus(result.rowCount ? 201 : 409);
 }));
 
 module.exports = router;

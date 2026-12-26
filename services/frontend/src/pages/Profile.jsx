@@ -51,7 +51,7 @@ function Profile() {
     setOrdersLoading(true)
     try {
       const token = localStorage.getItem('token')
-      const response = await fetch('/api/users/orders', {
+      const response = await fetch('/api/orders', {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -433,7 +433,7 @@ function Profile() {
                         }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                             <div>
-                              <h4 style={{ marginBottom: '5px' }}>Order #{order.orderNumber}</h4>
+                              <h4 style={{ marginBottom: '5px' }}><Link to={'/track-order?order=' + order.orderNumber}>Track #{order.orderNumber}</Link></h4>
                               <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>
                                 {formatDate(order.createdAt)}
                               </p>
@@ -454,7 +454,7 @@ function Profile() {
                           <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '15px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span style={{ color: 'var(--dark-warmth)' }}>
-                                {order.items?.length || 0} item(s)
+                                {order.itemCount || 0} item(s)
                               </span>
                               <span style={{ fontWeight: '600' }}>
                                 XCG {order.total?.toFixed(2) || '0.00'}

@@ -6,15 +6,17 @@ const express = require('express');
 const router = express.Router();
 const { body, param, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
+const { paymentAccess } = require('../middleware/orderAccess');
 const db = require('../utils/db');
 const sentoo = require('../services/sentoo');
-const { sendOrderConfirmation, sendWhatsAppNotification } = require('../utils/notifications');
+
 
 // ===========================================
+router.get('/options', (req, res) => res.json({ sentoo: sentoo.isConfigured() }));
 // POST /api/payments/cod
 // Process Cash on Delivery payment
 // ===========================================
-router.post('/cod',
+router.post('/cod', paymentAccess,
     [body('orderId').isUUID().withMessage('Valid order ID required')],
     asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -39,25 +41,11 @@ router.post('/cod',
         return res.status(400).json({ error: 'This order is not Cash on Delivery' });
     }
 
-    // Update order status
-    await db.query(`
-        UPDATE orders
-        SET status = 'confirmed', payment_status = 'pending_delivery', updated_at = NOW()
-        WHERE id = $1
-    `, [orderId]);
-
-    // Update payment record
-    await db.query(`
-        UPDATE payments
-        SET status = 'pending_delivery', updated_at = NOW()
-        WHERE order_id = $1
-    `, [orderId]);
-
     res.json({
-        message: 'Order confirmed for Cash on Delivery',
+        message: 'Cash at pickup',
         orderNumber: order.order_number,
         paymentStatus: 'pending_delivery',
-        instructions: 'Payment will be collected upon delivery. Please have exact amount ready.'
+        instructions: 'Payment will be collected at pickup. Please have exact amount ready.'
     });
 }));
 
@@ -65,318 +53,137 @@ router.post('/cod',
 // POST /api/payments/sentoo
 // Create Sentoo transaction via Merchant API
 // ===========================================
-router.post('/sentoo',
-    [body('orderId').isUUID().withMessage('Valid order ID required')],
-    asyncHandler(async (req, res) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
-    }
-    const { orderId } = req.body;
-
-    if (!sentoo.isConfigured()) {
-        return res.status(503).json({ error: 'Sentoo payments are not configured' });
-    }
-
-    // Get order
-    const orderResult = await db.query(
-        'SELECT * FROM orders WHERE id = $1',
-        [orderId]
-    );
-
-    if (orderResult.rows.length === 0) {
-        return res.status(404).json({ error: 'Order not found' });
-    }
-
-    const order = orderResult.rows[0];
-
-    if (order.payment_method !== 'sentoo') {
-        return res.status(400).json({ error: 'This order is not using Sentoo payment' });
-    }
-
-    // Check if transaction already exists (reuse for retries)
-    const existingPayment = await db.query(
-        'SELECT transaction_id, provider_response FROM payments WHERE order_id = $1 AND transaction_id IS NOT NULL ORDER BY created_at DESC LIMIT 1',
-        [orderId]
-    );
-
-    if (existingPayment.rows.length > 0 && existingPayment.rows[0].transaction_id) {
-        const existing = existingPayment.rows[0];
-        const providerData = existing.provider_response || {};
-
-        // Check if existing transaction is still usable (not in final status)
-        try {
-            const statusResult = await sentoo.fetchStatus(existing.transaction_id);
-            if (!['cancelled', 'expired'].includes(statusResult.status)) {
-                // Reuse existing transaction
-                return res.json({
-                    message: 'Sentoo payment ready',
-                    orderNumber: order.order_number,
-                    transactionId: existing.transaction_id,
-                    paymentUrl: providerData.paymentUrl || `${sentoo.PAY_BASE}/p/${existing.transaction_id}`,
-                    qrCodeUrl: providerData.qrCodeUrl || `${sentoo.PAY_BASE}/qr/${existing.transaction_id}`,
-                    amount: parseFloat(order.total),
-                    currency: 'XCG'
-                });
-            }
-        } catch (err) {
-            console.warn('Could not check existing Sentoo transaction, creating new one:', err.message);
-        }
-    }
-
-    // Convert amount to cents (Sentoo requires integer cents, min 100)
-    const amountInCents = Math.round(parseFloat(order.total) * 100);
-
-    if (amountInCents < 100) {
-        return res.status(400).json({ error: 'Order total too low for Sentoo payment (minimum XCG 1.00)' });
-    }
-
-    // Build return URL — Sentoo appends the payment attempt status
-    const siteUrl = process.env.SITE_URL || 'http://localhost:5173';
-    const returnUrl = `${siteUrl}/payment/callback?orderId=${orderId}&attempt=`;
-
-    // Create Sentoo transaction
-    const result = await sentoo.createTransaction({
-        amount: amountInCents,
-        description: `Order ${order.order_number}`,
-        currency: 'XCG',
-        returnUrl,
-        customer: order.guest_name || order.order_number
-    });
-
-    // Store transaction ID and Sentoo response
-    await db.query(`
-        UPDATE payments
-        SET transaction_id = $1, provider_response = $2, updated_at = NOW()
-        WHERE order_id = $3
-    `, [
-        result.transactionId,
-        JSON.stringify({ paymentUrl: result.paymentUrl, qrCodeUrl: result.qrCodeUrl }),
-        orderId
-    ]);
-
-    res.json({
-        message: 'Sentoo payment created',
-        orderNumber: order.order_number,
-        transactionId: result.transactionId,
-        paymentUrl: result.paymentUrl,
-        qrCodeUrl: result.qrCodeUrl,
-        amount: parseFloat(order.total),
-        currency: 'XCG'
-    });
-}));
-
-// ===========================================
-// POST /api/payments/sentoo/webhook
-// Sentoo transaction status webhook
-// Receives: application/x-www-form-urlencoded with transaction_id only
-// Must ALWAYS return 200 with {"success":true}
-// ===========================================
-// NOTE: NOT using asyncHandler — webhook must ALWAYS return 200 with {"success":true}
-// If asyncHandler catches an error, the global errorHandler returns 500, which causes Sentoo retries
-router.post('/sentoo/webhook', async (req, res) => {
+async function startSentoo(req,res,orderId,fromPanel=false) {
+    res.set('Cache-Control','private, no-store');
+    if (!sentoo.isConfigured()) return res.status(503).json({ error: 'Sentoo unavailable' });
+    const client = await db.getClient();
     try {
-        const transactionId = req.body.transaction_id;
-
-        console.log('Sentoo webhook received:', { transaction_id: transactionId });
-
-        if (!transactionId) {
-            console.warn('Sentoo webhook: missing transaction_id');
-            return res.status(200).json({ success: true });
+        await client.query('BEGIN');
+        if(fromPanel) await client.query("SELECT set_config('app.actor',$1,true)",[req.user.id]);
+        // Serialize simultaneous retries against the same order and payment.
+        const { rows: [order] } = await client.query(`
+            SELECT o.*, p.transaction_id, p.provider_response, p.id AS payment_id
+            FROM orders o JOIN payments p ON p.order_id=o.id
+            WHERE o.id=$1 AND (o.reserved_until IS NULL OR o.reserved_until>now()) AND p.method=o.payment_method
+              AND (o.payment_method='sentoo' OR ($2::boolean AND o.payment_method='whatsapp' AND p.transaction_id IS NULL))
+              AND o.status IN ('pending','awaiting_payment') AND o.payment_status IN ('pending','failed')
+            FOR UPDATE OF o, p`, [orderId,fromPanel]);
+        if (!order || Number(order.total) < 1) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: 'Check the order status before paying.' });
         }
 
-        // Find payment by Sentoo transaction ID
-        const paymentResult = await db.query(
-            'SELECT p.*, o.payment_status as order_payment_status FROM payments p JOIN orders o ON p.order_id = o.id WHERE p.transaction_id = $1',
-            [transactionId]
-        );
-
-        if (paymentResult.rows.length === 0) {
-            console.warn('Sentoo webhook: payment not found for transaction:', transactionId);
-            return res.status(200).json({ success: true });
+        let transactionId = order.transaction_id;
+        let { paymentUrl, qrCodeUrl } = order.provider_response || {};
+        if (!transactionId || order.payment_status === 'failed') {
+            const site = process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173';
+            // A WhatsApp payment can return in a different browser. This random
+            // reference grants only the current attempt's payment status.
+            const returnRef=require('node:crypto').randomUUID();
+            const result = await sentoo.createTransaction({
+                amount: Math.round(Number(order.total) * 100),
+                description: 'Order ' + order.order_number, currency: 'XCG',
+                returnUrl: site + '/payment/callback?orderId=' + orderId + '&ref=' + returnRef + '&attempt=',
+                expires: order.reserved_until?.toISOString(), customer: order.guest_name || order.order_number
+            });
+            ({ transactionId, paymentUrl, qrCodeUrl } = result);
+            if (!transactionId || !paymentUrl) throw new Error('Incomplete payment response');
+            await client.query(`UPDATE payments SET method='sentoo',transaction_id=$1, provider_response=$2, status='pending'
+                WHERE id=$3`, [transactionId, { paymentUrl, qrCodeUrl, returnRef }, order.payment_id]);
+            await client.query("UPDATE orders SET payment_method='sentoo',payment_status='pending',status='awaiting_payment' WHERE id=$1", [orderId]);
         }
-
-        const payment = paymentResult.rows[0];
-
-        // Idempotency: skip if already confirmed
-        if (payment.order_payment_status === 'paid') {
-            console.log('Sentoo webhook: order already paid, skipping:', transactionId);
-            return res.status(200).json({ success: true });
-        }
-
-        // Fetch actual transaction status from Sentoo API (never trust webhook payload for status)
-        try {
-            const statusResult = await sentoo.fetchStatus(transactionId);
-            const sentooStatus = statusResult.status;
-
-            console.log('Sentoo transaction status:', { transactionId, status: sentooStatus });
-
-            if (sentooStatus === 'success') {
-                // Update payment to paid
-                await db.query(`
-                    UPDATE payments
-                    SET status = 'paid', provider_response = $1, updated_at = NOW()
-                    WHERE id = $2
-                `, [JSON.stringify(statusResult), payment.id]);
-
-                // Update order to confirmed
-                await db.query(`
-                    UPDATE orders
-                    SET status = 'confirmed', payment_status = 'paid', updated_at = NOW()
-                    WHERE id = $1
-                `, [payment.order_id]);
-
-                // Emit real-time payment update via WebSocket
-                const io = req.app.get('io');
-                if (io) {
-                    io.to(`order:${payment.order_id}`).emit('payment-update', {
-                        orderId: payment.order_id,
-                        status: 'paid',
-                        orderStatus: 'confirmed'
-                    });
-                }
-
-                // Get order details for notifications
-                const orderResult = await db.query('SELECT * FROM orders WHERE id = $1', [payment.order_id]);
-                const orderItems = await db.query('SELECT * FROM order_items WHERE order_id = $1', [payment.order_id]);
-
-                if (orderResult.rows.length > 0) {
-                    sendOrderConfirmation(orderResult.rows[0], orderItems.rows).catch(console.error);
-                    sendWhatsAppNotification(orderResult.rows[0], orderItems.rows).catch(console.error);
-                }
-            } else if (['cancelled', 'expired'].includes(sentooStatus)) {
-                // Terminal failure statuses
-                await db.query(`
-                    UPDATE payments
-                    SET status = 'failed', provider_response = $1, updated_at = NOW()
-                    WHERE id = $2
-                `, [JSON.stringify(statusResult), payment.id]);
-
-                await db.query(`
-                    UPDATE orders
-                    SET payment_status = 'failed', updated_at = NOW()
-                    WHERE id = $1
-                `, [payment.order_id]);
-
-                // Emit real-time failure via WebSocket
-                const io = req.app.get('io');
-                if (io) {
-                    io.to(`order:${payment.order_id}`).emit('payment-update', {
-                        orderId: payment.order_id,
-                        status: 'failed',
-                        sentooStatus
-                    });
-                }
-            }
-            // For 'issued', 'pending', 'failed' — non-terminal, do nothing and wait for next webhook
-
-        } catch (err) {
-            console.error('Sentoo webhook: failed to fetch status:', err.message);
-        }
-
-    } catch (err) {
-        // Catch ALL errors — webhook must never return non-200
-        console.error('Sentoo webhook unhandled error:', err);
+        await client.query('COMMIT');
+        res.json({ orderNumber: order.order_number, transactionId, qrCodeUrl,
+            paymentUrl: paymentUrl || sentoo.PAY_BASE + '/p/' + transactionId,
+            amount: Number(order.total), currency: 'XCG' });
+    } catch (error) {
+        await client.query('ROLLBACK');
+        res.status(502).json({ error: 'Could not start payment. Retry from this order.' });
+    } finally {
+        client.release();
     }
+}
+router.post('/sentoo',paymentAccess,asyncHandler((req,res)=>startSentoo(req,res,req.body.orderId)));
+router.startFromPanel=asyncHandler((req,res)=>startSentoo(req,res,req.params.id,true));
 
-    return res.status(200).json({ success: true });
+// Serialize terminal updates and ignore callbacks for superseded attempts.
+async function reconcile(transactionId, io) {
+    const { status } = await sentoo.fetchStatus(transactionId);
+    if (!['success', 'cancelled', 'expired'].includes(status)) return;
+    const paymentStatus = status === 'success' ? 'paid' : 'failed';
+    const { rows: [order] } = await db.query(`
+        WITH changed AS (
+            UPDATE orders o SET payment_status=$2::text,
+                status=CASE WHEN $2='paid' THEN 'confirmed' ELSE o.status END
+            FROM payments p WHERE o.id=p.order_id AND p.method='sentoo'
+                AND p.transaction_id=$1 AND o.payment_status='pending'
+                AND o.status IN ('pending','awaiting_payment')
+            RETURNING o.*
+        ), settled AS (
+            UPDATE payments SET status=$2::text WHERE transaction_id=$1
+            AND order_id IN (SELECT id FROM changed)
+        ) SELECT * FROM changed`, [transactionId, paymentStatus]);
+    if (!order) return;
+    io?.to('order:' + order.id).emit('payment-update', { orderId: order.id, status: paymentStatus });
+    if (paymentStatus === 'paid') require('../services/trackingNotice').notify(order,'confirmed').catch(()=>console.warn('Payment notification failed'));
+}
+
+router.post('/sentoo/webhook', async (req, res) => {
+    const id = req.body?.transaction_id;
+    try {
+        if (typeof id === 'string' && id && sentoo.isConfigured()) {
+            const match = await db.query("SELECT id FROM payments WHERE method='sentoo' AND transaction_id=$1 AND status='pending'", [id]);
+            if (match.rowCount) await reconcile(id, req.app.get('io'));
+        }
+    } catch {
+        console.warn('Sentoo verification unavailable. Status check will retry.');
+    }
+    res.json({ success: true });
 });
 
-// ===========================================
-// GET /api/payments/:orderId/sentoo-status
-// Poll Sentoo payment status (for frontend callback page)
-// ===========================================
-router.get('/:orderId/sentoo-status',
-    [param('orderId').isUUID().withMessage('Valid order ID required')],
-    asyncHandler(async (req, res) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+async function callbackAccess(req,res,next) {
+    res.set('Cache-Control','private, no-store');
+    const ref=req.get('X-Payment-Return');
+    if(ref && /^[a-f0-9-]{36}$/i.test(ref) && /^[a-f0-9-]{36}$/i.test(req.params.orderId)){
+        req.returnRef=ref;
+        return next();
     }
-    const { orderId } = req.params;
+    return next('route');
+}
+router.get('/:orderId/sentoo-status', callbackAccess, asyncHandler(checkSentoo));
+router.get('/:orderId/sentoo-status',paymentAccess,asyncHandler(checkSentoo));
+async function checkSentoo(req,res) {
+    const lookup = async () => (await db.query(`SELECT p.transaction_id, o.order_number, o.status, o.payment_status
+        FROM payments p JOIN orders o ON p.order_id=o.id
+        WHERE p.order_id=$1 AND p.method='sentoo'
+          AND ($2::text IS NULL OR p.provider_response->>'returnRef'=$2)`, [req.params.orderId,req.returnRef||null])).rows[0];
+    let order = await lookup();
+    if (!order) return res.status(404).json({ error: 'Sentoo payment not found' });
 
-    const result = await db.query(`
-        SELECT p.*, o.order_number, o.status as order_status, o.payment_status as order_payment_status
-        FROM payments p
-        JOIN orders o ON p.order_id = o.id
-        WHERE p.order_id = $1 AND p.method = 'sentoo'
-        ORDER BY p.created_at DESC
-        LIMIT 1
-    `, [orderId]);
-
-    if (result.rows.length === 0) {
-        return res.status(404).json({ error: 'Sentoo payment not found' });
-    }
-
-    const payment = result.rows[0];
-    const providerData = payment.provider_response || {};
-
-    let sentooStatus = null;
-    let sentooData = null;
-
-    // If order is already paid, return immediately without calling Sentoo API
-    if (payment.order_payment_status === 'paid') {
-        return res.json({
-            orderNumber: payment.order_number,
-            orderStatus: payment.order_status,
-            paymentStatus: payment.order_payment_status,
-            sentooStatus: 'success',
-            transactionId: payment.transaction_id,
-            paymentUrl: providerData.paymentUrl || null,
-            qrCodeUrl: providerData.qrCodeUrl || null
-        });
-    }
-
-    // Fetch latest status from Sentoo API (rate limited: 10 calls/60min per transaction)
-    // Only call Sentoo API if we haven't polled recently (cache for 30 seconds)
-    const lastPolled = payment.updated_at ? new Date(payment.updated_at).getTime() : 0;
-    const shouldPollSentoo = (Date.now() - lastPolled) > 30000; // 30 second cache
-
-    if (payment.transaction_id && sentoo.isConfigured() && shouldPollSentoo) {
-        try {
-            const statusResult = await sentoo.fetchStatus(payment.transaction_id);
-            sentooStatus = statusResult.status;
-            sentooData = statusResult.data;
-
-            // If Sentoo says success but our DB hasn't updated yet (webhook race condition)
-            if (sentooStatus === 'success' && payment.order_payment_status !== 'paid') {
-                await db.query(`
-                    UPDATE payments SET status = 'paid', provider_response = $1, updated_at = NOW() WHERE id = $2
-                `, [JSON.stringify(statusResult), payment.id]);
-                await db.query(`
-                    UPDATE orders SET status = 'confirmed', payment_status = 'paid', updated_at = NOW() WHERE id = $1
-                `, [payment.order_id]);
-
-                // Send notifications
-                const orderResult = await db.query('SELECT * FROM orders WHERE id = $1', [payment.order_id]);
-                const orderItems = await db.query('SELECT * FROM order_items WHERE order_id = $1', [payment.order_id]);
-                if (orderResult.rows.length > 0) {
-                    sendOrderConfirmation(orderResult.rows[0], orderItems.rows).catch(console.error);
-                    sendWhatsAppNotification(orderResult.rows[0], orderItems.rows).catch(console.error);
-                }
+    // Reserve most of the provider's 10 checks/hour for webhook verification.
+    if (order.transaction_id && order.payment_status === 'pending' && sentoo.isConfigured()) {
+        const redis = require('../utils/redis');
+        const key = 'sentoo:poll:' + order.transaction_id;
+        if (await redis.set(key, '1', 'EX', 600, 'NX')) {
+            try {
+                await reconcile(order.transaction_id, req.app.get('io'));
+                order = await lookup();
+            } catch {
+                console.warn('Sentoo verification pending');
             }
-        } catch (err) {
-            console.warn('Failed to fetch Sentoo status:', err.message);
         }
     }
+    if(!order) return res.sendStatus(404);
+    if(req.returnRef) return res.json({paymentStatus:order.payment_status});
+    res.json({ orderNumber: order.order_number, orderStatus: order.status,
+        paymentStatus: order.payment_status, transactionId: order.transaction_id,
+        sentooStatus: order.payment_status === 'paid' ? 'success' : order.payment_status });
+}
 
-    res.json({
-        orderNumber: payment.order_number,
-        orderStatus: sentooStatus === 'success' ? 'confirmed' : payment.order_status,
-        paymentStatus: sentooStatus === 'success' ? 'paid' : payment.order_payment_status,
-        sentooStatus,
-        sentooData,
-        transactionId: payment.transaction_id,
-        paymentUrl: providerData.paymentUrl || (payment.transaction_id ? `${sentoo.PAY_BASE}/p/${payment.transaction_id}` : null),
-        qrCodeUrl: providerData.qrCodeUrl || (payment.transaction_id ? `${sentoo.PAY_BASE}/qr/${payment.transaction_id}` : null)
-    });
-}));
-
-// ===========================================
 // POST /api/payments/bank-transfer
 // Process bank transfer payment
 // ===========================================
-router.post('/bank-transfer',
+router.post('/bank-transfer', paymentAccess,
     [body('orderId').isUUID().withMessage('Valid order ID required')],
     asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -404,33 +211,14 @@ router.post('/bank-transfer',
     // Generate payment reference
     const paymentReference = order.order_number;
 
-    // Update order status to awaiting payment
-    await db.query(`
-        UPDATE orders
-        SET status = 'awaiting_payment', updated_at = NOW()
-        WHERE id = $1
-    `, [orderId]);
-
-    await db.query(`
-        UPDATE payments
-        SET transaction_id = $1, updated_at = NOW()
-        WHERE order_id = $2
-    `, [paymentReference, orderId]);
-
     res.json({
         message: 'Bank transfer instructions',
         orderNumber: order.order_number,
         paymentReference,
         amount: parseFloat(order.total),
         currency: 'XCG',
-        bankDetails: {
-            bankName: 'MCB Bank Curacao',
-            accountName: 'Unistyles Curacao',
-            accountNumber: 'XXXX-XXXX-XXXX', // Replace with actual
-            swift: 'MCBKCWCU'
-        },
         instructions: [
-            '1. Transfer the exact amount to our bank account',
+            '1. Request verified account details via WhatsApp before transferring',
             `2. Use reference: ${paymentReference}`,
             '3. Send transfer confirmation via WhatsApp',
             '4. Order will be processed after payment verification'
@@ -442,7 +230,7 @@ router.post('/bank-transfer',
 // GET /api/payments/:orderId/status
 // Check payment status
 // ===========================================
-router.get('/:orderId/status',
+router.get('/:orderId/status', paymentAccess,
     [param('orderId').isUUID().withMessage('Valid order ID required')],
     asyncHandler(async (req, res) => {
     const errors = validationResult(req);

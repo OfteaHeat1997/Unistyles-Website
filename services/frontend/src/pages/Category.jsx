@@ -1,3 +1,4 @@
+import { FreeMinimum } from '../hooks/useDeliveryZones'
 import ProductImage from '../components/ProductImage'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Fragment, useState, useMemo } from 'react'
@@ -794,7 +795,7 @@ function CategoryListing({ category }) {
             </div>
             <div className="bottom-feature-text">
               <h4>Free Home Delivery</h4>
-              <p>Orders over XCG 80</p>
+              <p>Orders from XCG <FreeMinimum /></p>
             </div>
           </div>
           <div className="bottom-feature">

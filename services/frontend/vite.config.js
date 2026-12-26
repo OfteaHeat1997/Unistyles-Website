@@ -12,6 +12,7 @@ export default defineConfig({
     port: 5173,
     host: true,
     proxy: {
+      '/ws': { target: BACKEND_URL, ws: true },
       '/api': {
         target: BACKEND_URL,
         changeOrigin: true,

@@ -71,7 +71,7 @@ const authenticate = async (req, res, next) => {
         const decoded = jwt.verify(token, JWT_SECRET);
         req.user = decoded;
         req.token = token; // Store token for logout blacklisting
-        next();
+        db.actor.run(decoded.id,next);
     } catch (error) {
         if (error.name === 'TokenExpiredError') {
             return res.status(401).json({ error: 'Token expired' });

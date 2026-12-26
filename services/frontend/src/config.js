@@ -14,7 +14,7 @@ export const BUSINESS = {
   location: 'Curacao, Caribbean',
   currency: 'XCG',
   currencySymbol: 'XCG',
-  freeShippingMin: 80,
+  freeShippingMin: 100,
   social: {
     instagram: 'https://instagram.com/unistylescuracao',
     facebook: 'https://facebook.com/unistylescuracao',
@@ -29,13 +29,13 @@ export const BUSINESS = {
 
 // Delivery zones moved to backend (see useDeliveryZones hook).
 // Only the legacy free-shipping threshold lives here as a UI fallback.
-export const DELIVERY_FALLBACK_THRESHOLD = 80
+export const DELIVERY_FALLBACK_THRESHOLD = 100
 
 // Payment Methods
 export const PAYMENT_METHODS = [
   { id: 'cod', name: 'Cash on Delivery', icon: 'money-bill-wave', description: 'Pay cash when your order arrives', iconClass: 'cod', enabled: true },
   { id: 'sentoo', name: 'Sentoo', icon: 'credit-card', description: 'Pay by bank, Visa/Mastercard, or iDEAL', iconClass: 'sentoo', enabled: true },
-  { id: 'bank', name: 'Bank Transfer', icon: 'university', description: 'Transfer to MCB or RBC account', iconClass: 'bank', enabled: true }
+  { id: 'bank_transfer', name: 'Bank Transfer', icon: 'university', description: 'Request account details via WhatsApp after ordering', iconClass: 'bank', enabled: true }
 ]
 
 // Categories

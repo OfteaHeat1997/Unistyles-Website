@@ -2,15 +2,17 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import ProductImage from './ProductImage'
 import { cartStore } from '../stores/cartStore'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getProductInquiryUrl } from '../utils/whatsapp'
 
 function ProductCard({ product }) {
+  const { chat } = useStoreContact()
   const { id, name, ref, price, compareAtPrice, image, badge, brand } = product
   const [isAdding, setIsAdding] = useState(false)
   const [showAdded, setShowAdded] = useState(false)
   const soldOut = product.inStock === false
 
-  const whatsappUrl = getProductInquiryUrl({ name, ref })
+  const whatsappUrl = getProductInquiryUrl({ name, ref }, chat)
 
   const handleAddToCart = async (e) => {
     e.preventDefault()

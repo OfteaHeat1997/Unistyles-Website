@@ -1,10 +1,12 @@
+import DeliveryMap from '../components/DeliveryMap'
 import { Link } from 'react-router-dom'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getGeneralQuestionUrl } from '../utils/whatsapp'
 import { useDeliveryZones } from '../hooks/useDeliveryZones'
-import DeliveryMap from '../components/DeliveryMap'
 
 function Shipping() {
-  const { zones, freeShippingThreshold, isLoading } = useDeliveryZones()
+  const { chat } = useStoreContact()
+  const { policy, zones, freeShippingThreshold, isLoading } = useDeliveryZones()
 
   return (
     <>
@@ -23,7 +25,8 @@ function Shipping() {
             Shipping & Delivery
           </h1>
           <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', marginBottom: '40px', maxWidth: '600px', margin: '0 auto 40px' }}>
-            We deliver to every corner of Curacao. Check your zone, fee and delivery time below.
+            Free pickup by appointment · {policy?.address}<br/>
+            Daily cutoff · {policy?.cutoff} Curaçao time. Check available dates and prices at checkout.
           </p>
 
           {/* Free delivery banner */}
@@ -33,23 +36,12 @@ function Shipping() {
           }}>
             <i className="fas fa-truck" style={{ fontSize: '36px', color: 'var(--muted-gold)', marginBottom: '12px' }}></i>
             <h2 style={{ fontSize: '24px', marginBottom: '5px' }}>
-              Free Delivery in Centro from <span style={{ color: 'var(--muted-gold)' }}>XCG {zones[0]?.freeThreshold ?? freeShippingThreshold}</span>
+              Free delivery in eligible zones from <span style={{ color: 'var(--muted-gold)' }}>XCG {zones[0]?.freeThreshold ?? freeShippingThreshold}</span>
             </h2>
-            <p style={{ color: 'rgba(255,255,255,0.7)' }}>Each zone has its own free-shipping threshold — see below</p>
+            <p style={{ color: 'rgba(255,255,255,0.7)' }}>After discounts, across all zones</p>
           </div>
 
-          {/* Interactive delivery map with zone polygons + geolocation */}
-          <div style={{ marginBottom: '40px' }}>
-            <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '20px' }}>
-              <i className="fas fa-map-marked-alt" style={{ color: 'var(--muted-gold)', marginRight: '10px' }}></i>
-              Delivery Coverage Map
-            </h2>
-            <DeliveryMap height={420} />
-            <p style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '8px' }}>
-              Hover a zone to see fees and ETA. Click <strong>Detect my zone</strong> to find your zone using GPS.
-            </p>
-          </div>
-
+          <DeliveryMap />
           {/* Delivery Zones */}
           <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '25px' }}>
             <i className="fas fa-map-pin" style={{ color: 'var(--muted-gold)', marginRight: '10px' }}></i>
@@ -76,9 +68,9 @@ function Shipping() {
                       <div>
                         <h3 style={{ fontSize: '16px', margin: 0 }}>{zone.name}</h3>
                         <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', margin: 0 }}>
-                          <i className="fas fa-clock" style={{ marginRight: '4px' }}></i>{zone.estimatedDays}
+                          <i className="fas fa-clock" style={{ marginRight: '4px' }}></i>{zone.slug==='bandabou'?'Fridays 14:00–17:00':'See available dates at checkout'}
                           {zone.freeThreshold && (
-                            <> • Free over XCG {zone.freeThreshold}</>
+                            <> • Free from XCG {zone.freeThreshold}</>
                           )}
                         </p>
                       </div>
@@ -133,7 +125,7 @@ function Shipping() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '20px', marginBottom: '40px' }}>
             {[
               { icon: 'fa-shopping-bag', title: '1. Place Order', desc: 'Online or via WhatsApp' },
-              { icon: 'fa-check-circle', title: '2. Confirmation', desc: 'WhatsApp confirmation within 1 hour' },
+              { icon: 'fa-check-circle', title: '2. Confirmation', desc: 'Track your delivery date and time' },
               { icon: 'fa-box', title: '3. Preparation', desc: 'We prepare & pack your order' },
               { icon: 'fa-home', title: '4. Delivery', desc: 'Delivered to your door in Curacao' }
             ].map(step => (
@@ -164,10 +156,10 @@ function Shipping() {
             </h3>
             <ul style={{ fontSize: '14px', lineHeight: '2', paddingLeft: '20px', color: 'var(--charcoal)', margin: 0 }}>
               <li>Delivery times are estimates and may vary during holidays or busy periods</li>
-              <li>You will receive a WhatsApp message when your order is on the way</li>
+              <li>Use your private tracking link to check for updates</li>
               <li>Someone must be available at the delivery address to receive the package</li>
-              <li>For Cash on Delivery orders, please have the exact amount ready</li>
-              <li>Each zone has its own free-shipping threshold (shown above)</li>
+              <li>Delivery requires prepayment. Cash is accepted at pickup.</li>
+              <li>Outside confirmed coverage, request a quote via WhatsApp.</li>
             </ul>
           </div>
 
@@ -176,7 +168,7 @@ function Shipping() {
             <h3 style={{ marginBottom: '8px' }}>Not sure about your delivery zone?</h3>
             <p style={{ color: 'var(--dark-warmth)', marginBottom: '20px' }}>Send us your address via WhatsApp and we'll confirm your zone and delivery fee</p>
             <a
-              href={getGeneralQuestionUrl()}
+              href={getGeneralQuestionUrl(chat)}
               className="btn-whatsapp"
               target="_blank"
               rel="noopener noreferrer"

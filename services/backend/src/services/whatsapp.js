@@ -83,7 +83,7 @@ function normalizePhone(phone) {
 /**
  * Send a text message
  */
-async function sendTextMessage(to, text) {
+async function sendTextMessage(to, text, orderId=null) {
     if (!isConfigured()) {
         console.log('[WhatsApp] API not configured, skipping sendTextMessage');
         return null;
@@ -103,7 +103,7 @@ async function sendTextMessage(to, text) {
         });
 
         const wamid = response.data?.messages?.[0]?.id;
-        await logMessage({ direction: 'outbound', phone, wamid, messageType: 'text', content: text, status: 'sent' });
+        await logMessage({ direction: 'outbound', phone, wamid, orderId, messageType: 'text', content: text.replace(/https?:\/\/[^\s]+/g,'[enlace]'), status: 'sent' });
         console.log(`[WhatsApp] Text sent to ${phone}, wamid: ${wamid}`);
         return { wamid, phone };
     } catch (err) {
@@ -224,7 +224,7 @@ function verifyWebhook(req) {
     const token = req.query['hub.verify_token'];
     const challenge = req.query['hub.challenge'];
 
-    if (mode === 'subscribe' && token === config.verifyToken) {
+    if (config.verifyToken && mode === 'subscribe' && token === config.verifyToken) {
         return { valid: true, challenge };
     }
     return { valid: false };
@@ -234,10 +234,10 @@ function verifyWebhook(req) {
  * Verify webhook POST signature (HMAC-SHA256)
  */
 function verifySignature(req) {
-    if (!config.appSecret) return true; // Skip if not configured
+    if (!config.appSecret) return false;
 
     const signature = req.headers['x-hub-signature-256'];
-    if (!signature) return false;
+    if (typeof signature!=='string' || !/^sha256=[a-f0-9]{64}$/.test(signature)) return false;
 
     const rawBody = req.rawBody;
     if (!rawBody) return false;

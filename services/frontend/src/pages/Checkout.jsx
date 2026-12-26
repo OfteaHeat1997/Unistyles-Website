@@ -1,21 +1,34 @@
+import {useStoreContact} from '../hooks/useStoreContact'
+import DestinationMap from '../components/DestinationMap'
 import ProductImage from '../components/ProductImage'
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
 import { PAYMENT_METHODS } from '../config'
 import { getCheckoutOrderUrl } from '../utils/whatsapp'
-import { useDeliveryZones } from '../hooks/useDeliveryZones'
 import AddressAutocomplete from '../components/AddressAutocomplete'
-import { findZoneByPoint } from '../data/curacaoZones'
+import { mapLink, whatsapp, paySentoo } from '../utils/delivery'
 
+import {useAuth} from '../contexts/AuthContext'
 function Checkout() {
+  const {chat}=useStoreContact()
+  const {user}=useAuth()
+  const [channel,setChannel]=useState('web')
   const navigate = useNavigate()
-  const { zones, allAreas, calculateFee, freeShippingThreshold } = useDeliveryZones()
+  const [checkoutKey]=useState(()=>crypto.randomUUID())
+  const [mode,setMode] = useState('pickup')
+  const pickup = mode === 'pickup'
+  const [quote,setQuote] = useState(null)
+  const [runId,setRunId] = useState('')
+  const [refresh,setRefresh] = useState(0)
   const [cart, setCart] = useState(cartStore.getCart())
   const [total, setTotal] = useState(cartStore.getTotal())
   const [step, setStep] = useState(1) // 1: Info, 2: Payment, 3: Confirm
-  const [orderPlaced, setOrderPlaced] = useState(false)
-  const [orderNumber, setOrderNumber] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [sentooEnabled, setSentooEnabled] = useState(false)
+  useEffect(() => {
+    fetch('/api/payments/options').then(r => r.json()).then(data => setSentooEnabled(data.sentoo)).catch(() => {})
+  }, [])
   const [orderError, setOrderError] = useState('')
   const [couponCode, setCouponCode] = useState('')
   const [couponDiscount, setCouponDiscount] = useState(0)
@@ -26,7 +39,7 @@ function Checkout() {
     firstName: '',
     lastName: '',
     email: '',
-    phone: '',
+    phone: '', whatsapp: '',
     address: '',
     area: '',
     landmark: '',
@@ -35,7 +48,17 @@ function Checkout() {
     lat: null,
     lng: null
   })
-  const [autoDetectedNote, setAutoDetectedNote] = useState('')
+  const { lat,lng } = formData
+  useEffect(() => {
+    let stale = false
+    setQuote(null)
+    setRunId('')
+    fetch('/api/delivery/quote',{ method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify({lat,lng}) })
+      .then(res => { if (!res.ok) throw new Error(); return res.json() })
+      .then(q => { if (!stale) setQuote(q) })
+      .catch(() => { if (!stale) setQuote({error:true,runs:[]}) })
+    return () => { stale=true }
+  },[lat,lng,refresh,mode])
 
   useEffect(() => {
     const unsubscribe = cartStore.subscribe((newCart) => {
@@ -45,15 +68,19 @@ function Checkout() {
     return unsubscribe
   }, [])
 
-  const feeInfo = calculateFee(formData.area, total)
-  const deliveryFee = feeInfo.fee
-  const selectedZone = feeInfo.zone
-  const zoneThreshold = feeInfo.threshold ?? freeShippingThreshold
-  const orderTotal = total + deliveryFee - couponDiscount
+  const selectedZone = pickup ? null : quote?.zone
+  const area = pickup ? 'Pickup' : selectedZone?.name
+  const windows = (quote?.runs || []).filter(r=>r.area===(pickup?'pickup':selectedZone?.slug))
+  const run = windows.find(r=>String(r.id)===runId)
+  const net = Number((total - couponDiscount).toFixed(2))
+  const zoneThreshold = quote?.threshold ?? 100
+  const needsQuote = !pickup && !selectedZone
+  const deliveryFee = pickup || (selectedZone?.free_enabled && net>=zoneThreshold) ? 0 : selectedZone?.fee ?? 0
+  const orderTotal = Number((net + deliveryFee).toFixed(2))
 
   const applyCoupon = async () => {
     setCouponError('')
-    if (!couponCode.trim()) return
+    if (!couponCode.trim() || busy) return
     try {
       const res = await fetch('/api/coupons/apply', {
         method: 'POST',
@@ -64,6 +91,7 @@ function Checkout() {
       if (res.ok) {
         setCouponDiscount(data.discount)
         setCouponApplied(data.couponCode)
+        setStep(1)
       } else {
         setCouponError(data.error || 'Invalid coupon')
         setCouponDiscount(0)
@@ -75,6 +103,7 @@ function Checkout() {
   }
 
   const removeCoupon = () => {
+    setStep(1)
     setCouponCode('')
     setCouponDiscount(0)
     setCouponApplied('')
@@ -82,11 +111,15 @@ function Checkout() {
   }
 
   const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value })
+    const { name, value } = e.target
+    setFormData(prev => ({ ...prev, [name]: value }))
   }
 
   const handleSubmit = (e) => {
     e.preventDefault()
+    if (busy || !cart.length) return
+    if (needsQuote || !run || !area) return setStep(1)
+    window.scrollTo(0, 0)
     if (step === 1) {
       setStep(2)
     } else if (step === 2) {
@@ -98,6 +131,7 @@ function Checkout() {
   }
 
   const placeOrder = async () => {
+    setBusy(true)
     setOrderError('')
 
     try {
@@ -119,18 +153,20 @@ function Checkout() {
             size: item.size || null,
             color: item.color || null
           })),
+          fulfilment:mode, runId:run.id,
+          expectedTotal: orderTotal, checkoutKey,channel,
           paymentMethod: formData.paymentMethod,
           shippingAddress: {
             name: `${formData.firstName} ${formData.lastName}`,
-            phone: formData.phone,
+            phone: formData.phone, whatsapp: formData.whatsapp || undefined,
             street: formData.address,
-            city: formData.area,
-            area: formData.area,
+            city: area,
+            area,
             landmark: formData.landmark || null,
             lat: formData.lat,
             lng: formData.lng
           },
-          guestEmail: !token ? formData.email : undefined,
+          guestEmail: !token || channel!=='web' ? formData.email : undefined,
           notes: formData.notes || null,
           couponCode: couponApplied || undefined
         })
@@ -139,100 +175,49 @@ function Checkout() {
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to place order')
+        setRefresh(n=>n+1)
+        setStep(1)
+        throw new Error(data.error || data.errors?.[0]?.msg || 'Failed to place order')
       }
 
-      // Success - store order number and clear cart
-      const confirmedOrderNumber = data.orderNumber || data.order?.orderNumber || 'UNI-' + Date.now().toString().slice(-8)
-      const confirmedOrderId = data.order?.id
-
-      // For Sentoo payments, redirect to Sentoo payment screen
-      if (formData.paymentMethod === 'sentoo' && confirmedOrderId) {
+      const { orderNumber: confirmedOrderNumber, id } = data.order
+      await cartStore.clearCart()
+      if(channel!=='web') return navigate('/admin/delivery',{replace:true})
+      navigate('/track-order?order=' + confirmedOrderNumber, { replace: true })
+      if (formData.paymentMethod === 'sentoo') {
+        // The tracking page can resume this same order if the redirect fails.
         try {
-          const sentooResponse = await fetch('/api/payments/sentoo', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({ orderId: confirmedOrderId })
-          })
-          const sentooData = await sentooResponse.json()
-
-          if (sentooResponse.ok && sentooData.paymentUrl) {
-            // Store payment info for retry on callback page
-            localStorage.setItem(`sentoo_payment_${confirmedOrderId}`, JSON.stringify({
-              paymentUrl: sentooData.paymentUrl,
-              qrCodeUrl: sentooData.qrCodeUrl,
-              orderNumber: confirmedOrderNumber
-            }))
-
-            // Open Sentoo payment in new tab, navigate app to callback page to poll status
-            cartStore.clearCart()
-            window.open(sentooData.paymentUrl, '_blank')
-            navigate(`/payment/callback?orderId=${confirmedOrderId}&attempt=pending`)
-            return
-          } else {
-            throw new Error(sentooData.error || 'Failed to initialize Sentoo payment')
-          }
-        } catch (sentooError) {
-          console.error('Sentoo payment init failed:', sentooError)
-          setOrderError(sentooError.message || 'Failed to initialize payment. Please try again.')
-          return
+          await paySentoo(id)
+        } catch (error) {
+          navigate('/track-order?order=' + confirmedOrderNumber, { replace: true, state: { paymentError: error.message } })
         }
       }
-
-      // For non-Sentoo methods, show confirmation as before
-      setOrderNumber(confirmedOrderNumber)
-      setOrderPlaced(true)
-      cartStore.clearCart()
-
       // For WhatsApp orders, also open wa.me link as convenience/fallback
       if (formData.paymentMethod === 'whatsapp') {
-        const whatsappUrl = getCheckoutOrderUrl({
+        const whatsappUrl = getCheckoutOrderUrl({chat,
           orderNumber: confirmedOrderNumber,
           customer: `${formData.firstName} ${formData.lastName}`,
-          address: `${formData.address}, ${formData.area}`,
+          address: (pickup ? run.pickup_point : formData.address) + ', ' + area,
           items: cart,
           subtotal: total,
           deliveryFee,
           total: orderTotal
         })
-        window.open(whatsappUrl, '_blank')
+        window.open(whatsappUrl, '_blank', 'noopener,noreferrer')
       }
 
     } catch (error) {
-      console.error('Order placement failed:', error)
+      setBusy(false)
       setOrderError(error.message || 'Failed to place order. Please try again.')
     }
   }
 
-  if (cart.length === 0 && !orderPlaced) {
+  if (cart.length === 0 && !busy) {
     return (
       <section style={{ padding: '100px 0', background: 'var(--cream-bg)', textAlign: 'center', minHeight: '60vh' }}>
         <i className="fas fa-shopping-bag" style={{ fontSize: '64px', color: 'var(--border)', marginBottom: '20px' }}></i>
         <h2 style={{ fontFamily: "'Playfair Display', serif", marginBottom: '15px' }}>Your cart is empty</h2>
         <p style={{ marginBottom: '30px' }}>Add some products to continue checkout.</p>
-        <Link to="/" className="btn-shop">Continue Shopping</Link>
-      </section>
-    )
-  }
-
-  if (orderPlaced) {
-    return (
-      <section style={{ padding: '100px 0', background: 'var(--cream-bg)', textAlign: 'center', minHeight: '60vh' }}>
-        <i className="fas fa-check-circle" style={{ fontSize: '80px', color: '#3D7A5F', marginBottom: '20px' }}></i>
-        <h2 style={{ fontFamily: "'Playfair Display', serif", marginBottom: '15px' }}>Order Placed Successfully!</h2>
-        {orderNumber && (
-          <p style={{ marginBottom: '10px', fontSize: '18px', fontWeight: '600', color: 'var(--dark)' }}>
-            Order Number: {orderNumber}
-          </p>
-        )}
-        <p style={{ marginBottom: '10px', color: 'var(--charcoal)' }}>
-          Thank you for your order. We will contact you shortly to confirm.
-        </p>
-        <p style={{ marginBottom: '30px', color: 'var(--dark-warmth)' }}>
-          Payment method: {formData.paymentMethod === 'whatsapp'
-            ? 'Order via WhatsApp'
-            : PAYMENT_METHODS.find(m => m.id === formData.paymentMethod)?.name}
-        </p>
         <Link to="/" className="btn-shop">Continue Shopping</Link>
       </section>
     )
@@ -276,7 +261,7 @@ function Checkout() {
 
       {/* Checkout Content */}
       <section style={{ padding: '40px 0', background: 'var(--cream-bg)' }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px', display: 'grid', gridTemplateColumns: '1fr 400px', gap: '40px' }}>
+        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 410px), 1fr))', gap: '40px' }}>
           {/* Form */}
           <div>
             <form onSubmit={handleSubmit}>
@@ -286,7 +271,7 @@ function Checkout() {
                     Contact Information
                   </h2>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 145px), 1fr))', gap: '20px' }}>
                     <div>
                       <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>First Name *</label>
                       <input type="text" name="firstName" value={formData.firstName} onChange={handleChange} required
@@ -307,89 +292,67 @@ function Checkout() {
 
                   <div style={{ marginTop: '20px' }}>
                     <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Phone (WhatsApp) *</label>
-                    <input type="tel" name="phone" value={formData.phone} onChange={handleChange} required
+                     {user?.role==='admin' && <label>Origen de la venta<select value={channel} onChange={e=>setChannel(e.target.value)}>
+                      {['web','WhatsApp','Instagram','Facebook','Direct'].map(k=><option key={k}>{k}</option>)}
+                    </select></label>}
+                    <input type="tel" name="phone"  pattern="[+]?[0-9]{7,15}" title="7–15 digits, including country code" value={formData.phone} onChange={handleChange} required
                       style={{ width: '100%', padding: '12px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
                       placeholder="+5999 XXX XXXX" />
                   </div>
 
-                  <h3 style={{ fontFamily: "'Playfair Display', serif", fontSize: '20px', marginTop: '30px', marginBottom: '20px' }}>
-                    Delivery Address
-                  </h3>
-
-                  <div>
-                    <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Street Address *</label>
-                    <AddressAutocomplete
-                      value={formData.address}
-                      onChange={(v) => setFormData(prev => ({ ...prev, address: v }))}
-                      onPick={(picked) => {
-                        const detectedZone = findZoneByPoint([picked.lat, picked.lng])
-                        const matchedNeighborhood = detectedZone?.neighborhoods?.find(
-                          n => n.name.toLowerCase() === (picked.area || '').toLowerCase()
-                        )
-                        setFormData(prev => ({
-                          ...prev,
-                          address: picked.street,
-                          lat: picked.lat,
-                          lng: picked.lng,
-                          // Prefer the neighborhood that matches our backend zone catalog;
-                          // fall back to the first neighborhood of the detected zone, or whatever Nominatim gave us.
-                          area: matchedNeighborhood?.name
-                            || detectedZone?.neighborhoods?.[0]?.name
-                            || picked.area
-                            || prev.area
-                        }))
-                        if (detectedZone) {
-                          setAutoDetectedNote(
-                            `Auto-detected: ${detectedZone.name} (${detectedZone.fee === 0 ? 'FREE' : `XCG ${detectedZone.fee}`})`
-                          )
-                        } else {
-                          setAutoDetectedNote('Address found, but outside known delivery zones — please pick an area manually.')
-                        }
-                      }}
-                      required
-                      placeholder="e.g. Caracasbaaiweg, Saliña, Willemstad…"
-                    />
-                    {autoDetectedNote && (
-                      <p style={{ fontSize: '12px', color: 'var(--muted-gold)', marginTop: '6px' }}>
-                        <i className="fas fa-magic" style={{ marginRight: '5px' }}></i>{autoDetectedNote}
-                      </p>
-                    )}
+                  {orderError && <p role="alert" style={{color:'#a32b21'}}>{orderError}</p>}
+                  <h3 style={{ marginBlock:20 }}>How would you like to receive your order?</h3>
+                  <div style={{display:'grid',gap:10}}>
+                    {['pickup','delivery'].map(m=><label key={m} style={{padding:14,borderRadius:10,
+                      border:mode===m?'2px solid #1B4D4F':'1px solid #ddd',cursor:'pointer'}}>
+                      <input type="radio" name="fulfilment" checked={mode===m} onChange={()=>{
+                        setMode(m)
+                        setFormData(f=>({...f,paymentMethod:sentooEnabled?'sentoo':m==='pickup'?'cod':'bank_transfer'}))
+                      }} /> {m==='pickup'?'Free pickup · Retiro gratis':'Home delivery · Entrega a domicilio'}
+                    </label>)}
+                    <p>Discreet packaging · Empaque discreto</p>
                   </div>
-
-                  <div style={{ marginTop: '20px' }}>
-                    <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Area *</label>
-                    <select name="area" value={formData.area} onChange={handleChange} required
-                      style={{ width: '100%', padding: '12px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}>
-                      <option value="">Select area</option>
-                      {zones.map(zone => (
-                        <optgroup key={zone.id} label={`${zone.name} — ${zone.fee === 0 ? 'FREE' : `XCG ${zone.fee}`}`}>
-                          {zone.neighborhoods.map(n => (
-                            <option key={`${zone.id}-${n.name}`} value={n.name}>{n.name}</option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                    {selectedZone && (
-                      <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', marginTop: '6px' }}>
-                        <i className="fas fa-truck" style={{ marginRight: '5px', color: selectedZone.color }}></i>
-                        {selectedZone.name} • {selectedZone.estimatedDays} •{' '}
-                        {feeInfo.qualifiesForFree ? (
-                          <strong style={{ color: '#3D7A5F' }}>FREE delivery</strong>
-                        ) : (
-                          <>XCG {selectedZone.fee} (free over XCG {zoneThreshold})</>
-                        )}
-                      </p>
-                    )}
+                  {!pickup && <div style={{display:'grid',gap:10,marginTop:16}}>
+                    <label>Street & house number · Dirección</label>
+                    <AddressAutocomplete value={formData.address} required
+                      onChange={address=>setFormData(f=>({...f,address}))}
+                      onPick={p=>setFormData(f=>({...f,address:p.street,lat:p.lat,lng:p.lng}))}/>
+                    <label>Landmark · Referencia
+                      <input required name="landmark" value={formData.landmark} onChange={handleChange}
+                        style={{padding:12,width:'100%'}} />
+                    </label>
+                    <p>Mark your entrance to check coverage and price. · Marca la entrada para calcular el envío.</p>
+                    <label>WhatsApp · leave blank if same as phone
+                      <input type="tel" name="whatsapp" pattern="[+]?[0-9]{7,15}" value={formData.whatsapp} onChange={handleChange}/>
+                    </label>
+                    <DestinationMap address={formData} onPick={(lat,lng)=>setFormData(f=>({...f,lat,lng}))}/>
+                    {selectedZone && <strong>{area} · XCG {deliveryFee.toFixed(2)}</strong>}
+                    {quote && lat && needsQuote && <p>Outside confirmed coverage. · Zona por confirmar.</p>}
+                  </div>}
+                  <div style={{display:'grid',gap:10,marginTop:18}}>
+                    {pickup && quote?.policy && <p>Free by appointment · Previa coordinación<br/><a href={mapLink({street:quote.policy.address})} target="_blank" rel="noreferrer">{quote.policy.address} ↗</a><br/>Wait for the ready message before collecting.</p>}
+                    {windows.length>0 && <strong>Next available · Próximo horario<br/>{windows[0].day} · {windows[0].window_label}</strong>}
+                    {!quote ? <p>Checking availability…</p> : quote.error ? <p>Calendar unavailable</p> :
+                      windows.length ? <label>Choose a time · Horario de Curaçao
+                        <select required aria-label="Window" value={runId} onChange={e=>setRunId(e.target.value)}
+                          style={{padding:12,width:'100%',marginTop:8}}>
+                          <option value="">Select date and time</option>
+                          {windows.map(r=><option key={r.id} value={r.id}>{r.day} · {r.window_label} {r.pickup_point}</option>)}
+                        </select>
+                      </label> : (pickup || lat) && <p>No available times · Sin horarios disponibles</p>}
+                    {run && <div style={{background:'var(--cream-bg)',padding:14}}>
+                      <strong>{run.pickup_point || formData.address}</strong>
+                      <p>Request subject to store confirmation. Booking closes · Cierre {run.cutoff}</p>
+                      <p>Online payment hold · Reserva de pago de hasta 30 min.</p>
+                    </div>}
+                    {!windows.length && quote && <>
+                      <button type="button" className="btn-outline" onClick={()=>setRefresh(n=>n+1)}>Refresh times</button>
+                      <a className="btn-whatsapp" target="_blank" rel="noreferrer"
+                        href={whatsapp('Please confirm '+mode+' availability and price for '+(pickup?'pickup':formData.address)+' · XCG '+net.toFixed(2),chat)}>
+                        To be confirmed by WhatsApp ↗</a>
+                    </>}
                   </div>
-
-                  <div style={{ marginTop: '20px' }}>
-                    <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Landmark (optional)</label>
-                    <input type="text" name="landmark" value={formData.landmark} onChange={handleChange}
-                      style={{ width: '100%', padding: '12px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
-                      placeholder="Near..." />
-                  </div>
-
-                  <button type="submit" className="btn-shop" style={{ width: '100%', marginTop: '30px', padding: '15px' }}>
+                  <button disabled={!run || needsQuote} type="submit" className="btn-shop" style={{ width: '100%', marginTop: '30px', padding: '15px' }}>
                     Continue to Payment
                   </button>
                 </div>
@@ -402,7 +365,7 @@ function Checkout() {
                   </h2>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-                    {PAYMENT_METHODS.filter(m => m.enabled).map(method => (
+                    {PAYMENT_METHODS.filter(m => m.enabled && (pickup || m.id !== 'cod') && (m.id !== 'sentoo' || sentooEnabled)).map(method => (
                       <label key={method.id} style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -421,10 +384,10 @@ function Checkout() {
                           onChange={handleChange}
                           style={{ width: '18px', height: '18px' }}
                         />
-                        <i className={`fas ${method.icon}`} style={{ fontSize: '24px', color: 'var(--muted-gold)', width: '30px' }}></i>
+                        <i className={`fas ${method.icon.startsWith('fa-') ? method.icon : 'fa-' + method.icon}`} style={{ fontSize: '24px', color: 'var(--muted-gold)', width: '30px' }}></i>
                         <div>
-                          <p style={{ fontWeight: '600', marginBottom: '3px' }}>{method.name}</p>
-                          <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>{method.description}</p>
+                          <p style={{ fontWeight: '600', marginBottom: '3px' }}>{method.id==='cod'?'Cash at pickup':method.name}</p>
+                          <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>{method.id==='cod'?'Pay when collecting your package':method.description}</p>
                         </div>
                       </label>
                     ))}
@@ -464,10 +427,10 @@ function Checkout() {
                   </div>
 
                   <div style={{ display: 'flex', gap: '15px', marginTop: '30px' }}>
-                    <button type="button" onClick={() => setStep(1)} className="btn-outline" style={{ flex: 1 }}>
+                    <button type="button" onClick={() => setStep(1)} className="btn-outline" style={{ flex: 1, paddingInline: 8 }}>
                       Back
                     </button>
-                    <button type="submit" className="btn-shop" style={{ flex: 2 }}>
+                    <button disabled={busy || needsQuote} type="submit" className="btn-shop" style={{ flex: 2, paddingInline: 8 }}>
                       Review Order
                     </button>
                   </div>
@@ -488,10 +451,10 @@ function Checkout() {
 
                   {/* Customer Info */}
                   <div style={{ marginBottom: '25px', padding: '20px', background: 'var(--cream-bg)', borderRadius: '8px' }}>
-                    <h4 style={{ fontSize: '14px', fontWeight: '600', marginBottom: '10px' }}>Delivery To:</h4>
+                    <h4 style={{ fontSize: '14px', fontWeight: '600', marginBottom: '10px' }}>{pickup?'Pickup':'Delivery'} · {run?.day} {run?.window_label}</h4>
                     <p style={{ fontSize: '14px' }}>{formData.firstName} {formData.lastName}</p>
-                    <p style={{ fontSize: '14px' }}>{formData.address}</p>
-                    <p style={{ fontSize: '14px' }}>{formData.area}, Curacao</p>
+                    <p style={{ fontSize: '14px' }}>{pickup?run?.pickup_point:formData.address}</p>
+                    <p style={{ fontSize: '14px' }}>{area}, Curacao</p>
                     <p style={{ fontSize: '14px' }}>{formData.phone}</p>
                   </div>
 
@@ -506,10 +469,10 @@ function Checkout() {
                   </div>
 
                   <div style={{ display: 'flex', gap: '15px', marginTop: '30px' }}>
-                    <button type="button" onClick={() => setStep(2)} className="btn-outline" style={{ flex: 1 }}>
+                    <button type="button" onClick={() => setStep(2)} className="btn-outline" style={{ flex: 1, paddingInline: 8 }}>
                       Back
                     </button>
-                    <button type="submit" className="btn-shop" style={{ flex: 2 }}>
+                    <button disabled={busy || needsQuote} type="submit" className="btn-shop" style={{ flex: 2, paddingInline: 8 }}>
                       {formData.paymentMethod === 'whatsapp' ? 'Complete via WhatsApp' : 'Place Order'}
                     </button>
                   </div>
@@ -580,7 +543,7 @@ function Checkout() {
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <input type="text" value={couponCode} onChange={e => setCouponCode(e.target.value)}
                         placeholder="Coupon code" onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), applyCoupon())}
-                        style={{ flex: 1, padding: '10px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '13px' }}
+                        style={{ flex: 1, minWidth: 0, padding: '10px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '13px' }}
                       />
                       <button type="button" onClick={applyCoupon} className="btn-outline" style={{ padding: '10px 15px', fontSize: '13px', whiteSpace: 'nowrap' }}>
                         Apply
@@ -598,8 +561,8 @@ function Checkout() {
                   <span>XCG {total.toFixed(2)}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                  <span>Delivery</span>
-                  <span>{deliveryFee === 0 ? 'FREE' : `XCG ${deliveryFee.toFixed(2)}`}</span>
+                  <span>{pickup?'Pickup':'Delivery'}</span>
+                  <span>{needsQuote ? 'Confirm pin' : deliveryFee === 0 ? 'FREE' : `XCG ${deliveryFee.toFixed(2)}`}</span>
                 </div>
                 {couponDiscount > 0 && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#3D7A5F' }}>
@@ -607,13 +570,13 @@ function Checkout() {
                     <span>-XCG {couponDiscount.toFixed(2)}</span>
                   </div>
                 )}
-                {selectedZone && !feeInfo.qualifiesForFree && (
+                {selectedZone?.free_enabled && net < zoneThreshold && (
                   <p style={{ fontSize: '12px', color: 'var(--muted-gold)', marginBottom: '10px' }}>
-                    Add XCG {(zoneThreshold - total).toFixed(2)} more for free delivery in {selectedZone.name}
+                    Add XCG {(zoneThreshold - net).toFixed(2)} more for free delivery in {selectedZone.name}
                   </p>
                 )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: '600', fontSize: '18px', borderTop: '1px solid var(--border-light)', paddingTop: '15px', marginTop: '10px' }}>
-                  <span>Total</span>
+                  <span>{needsQuote ? 'Before delivery' : 'Total'}</span>
                   <span>XCG {orderTotal.toFixed(2)}</span>
                 </div>
               </div>

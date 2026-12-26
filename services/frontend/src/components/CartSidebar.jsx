@@ -1,10 +1,14 @@
+import { useDeliveryZones } from '../hooks/useDeliveryZones'
 import ProductImage from '../components/ProductImage'
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getCartOrderUrl } from '../utils/whatsapp'
 
 function CartSidebar({ isOpen, onClose }) {
+  const { chat } = useStoreContact()
+  const {freeShippingThreshold}=useDeliveryZones()
   const [cart, setCart] = useState(cartStore.getCart())
   const [itemCount, setItemCount] = useState(cartStore.getItemCount())
   const [total, setTotal] = useState(cartStore.getTotal())
@@ -189,6 +193,7 @@ function CartSidebar({ isOpen, onClose }) {
               <span style={{ fontSize: '16px', fontWeight: '500' }}>Subtotal:</span>
               <span style={{ fontSize: '18px', fontWeight: '600' }}>XCG {total.toFixed(2)}</span>
             </div>
+            <p style={{ marginBottom: 14 }}>{total >= freeShippingThreshold ? 'Free delivery' : 'Add XCG ' + (freeShippingThreshold - total).toFixed(2) + ' for free delivery'} · Eligible zones only · after discounts</p>
             <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', marginBottom: '15px' }}>
               Shipping calculated at checkout
             </p>
@@ -201,7 +206,7 @@ function CartSidebar({ isOpen, onClose }) {
               Checkout
             </Link>
             <a
-              href={getCartOrderUrl(cart, total)}
+              href={getCartOrderUrl(cart, total, chat)}
               className="btn-whatsapp"
               target="_blank"
               rel="noopener noreferrer"

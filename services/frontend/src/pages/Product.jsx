@@ -1,3 +1,4 @@
+import { FreeMinimum } from '../hooks/useDeliveryZones'
 import ProductGallery from '../components/BraGallery'
 import { changeBraVariant, coverColor, getBraViews, initialBraVariant } from '../utils/braGallery'
 import { availableBraVariants, compareSizes, normalizeBraColor, normalizeBraSize, soldOutBraColors } from '../utils/braFilters'
@@ -6,6 +7,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom'
 import { useState, useEffect, useMemo } from 'react'
 import { useProduct, useProductsByCategory } from '../hooks/useProducts'
 import { cartStore } from '../stores/cartStore'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getProductInquiryUrl } from '../utils/whatsapp'
 import { useAuth } from '../contexts/AuthContext'
 
@@ -16,6 +18,7 @@ const swatches = {
 }
 
 function Product() {
+  const { chat } = useStoreContact()
   const { id } = useParams()
   const [filters, setFilters] = useSearchParams()
   const [otherSize, setOtherSize] = useState('')
@@ -136,7 +139,7 @@ function Product() {
     )
   }
 
-  const whatsappUrl = getProductInquiryUrl({ name: product.name, ref: product.ref, size: selectedSize, color: selectedColor })
+  const whatsappUrl = getProductInquiryUrl({ name: product.name, ref: product.ref, size: selectedSize, color: selectedColor }, chat)
 
   const unavailable = product.inStock === false || (isBra && !chosenVariant)
   const remaining = isBra ? chosenVariant?.stockQuantity : product.stockQuantity
@@ -448,7 +451,7 @@ function Product() {
               <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '25px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
                   <i className="fas fa-truck" style={{ color: 'var(--muted-gold)' }}></i>
-                  <span style={{ fontSize: '13px' }}>Free delivery in Curacao on orders over XCG 80</span>
+                  <span style={{ fontSize: '13px' }}>Free delivery in eligible zones on orders from XCG <FreeMinimum /></span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
                   <i className="fas fa-undo" style={{ color: 'var(--muted-gold)' }}></i>

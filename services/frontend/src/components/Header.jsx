@@ -1,3 +1,4 @@
+import { FreeMinimum } from '../hooks/useDeliveryZones'
 import { useState, useEffect, useMemo } from 'react'
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
@@ -5,9 +6,11 @@ import { useCategories } from '../hooks/useProducts'
 import { useAuth } from '../contexts/AuthContext'
 import CartSidebar from './CartSidebar'
 import AnimatedLogo from './AnimatedLogo'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 
 function Header() {
+  const { chat } = useStoreContact()
   const [menuOpen, setMenuOpen] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
   const [cartCount, setCartCount] = useState(cartStore.getItemCount())
@@ -73,7 +76,7 @@ function Header() {
     <>
       {/* Announcement Bar */}
       <div className="announcement-bar">
-        <p>Free delivery in Curacao on orders over XCG 80</p>
+        <p>Free delivery in eligible zones on orders from XCG <FreeMinimum /></p>
       </div>
 
       {/* Main Header - Sticky */}
@@ -272,7 +275,7 @@ function Header() {
             )}
 
             <a
-              href={getGeneralInquiryUrl()}
+              href={getGeneralInquiryUrl(chat)}
               className="action-icon whatsapp"
               target="_blank"
               rel="noopener noreferrer"

@@ -1,13 +1,20 @@
+import RouteCalendar, { useCalendar } from '../components/RouteCalendar'
+import DispatchCard from '../components/DispatchCard'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 
-function Admin() {
+function Admin({ dispatchOnly = false }) {
   const { user, token, isAuthenticated, loading: authLoading } = useAuth()
   const navigate = useNavigate()
-  const [activeTab, setActiveTab] = useState('dashboard')
+  const [activeTab, setActiveTab] = useState(dispatchOnly?'orders':'dashboard')
+  const calendar=useCalendar(activeTab==='orders' && user?.role==='admin')
+  const [routeDay,setRouteDay]=useState('')
   const [stats, setStats] = useState(null)
   const [users, setUsers] = useState([])
+  const [refresh, setRefresh] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pages, setPages] = useState(1)
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -35,7 +42,7 @@ function Admin() {
     if (user && user.role !== 'admin') return
 
     const fetchData = async () => {
-      setLoading(true)
+      if (activeTab!=='orders') setLoading(true)
       setError(null)
 
       try {
@@ -63,7 +70,7 @@ function Admin() {
           const data = await res.json()
           setUsers(data.users)
         } else if (activeTab === 'orders') {
-          const res = await fetch('/api/admin/orders', { headers })
+          const res = await fetch('/api/admin/orders?page=' + page, { headers })
           if (res.status === 403) {
             setError('Admin access required')
             return
@@ -71,6 +78,7 @@ function Admin() {
           if (!res.ok) throw new Error('Failed to fetch orders')
           const data = await res.json()
           setOrders(data.orders)
+          setPages(data.totalPages)
         }
       } catch (err) {
         setError(err.message)
@@ -80,27 +88,25 @@ function Admin() {
     }
 
     fetchData()
-  }, [activeTab, token, authLoading, isAuthenticated, user])
-
-  const updateOrderStatus = async (orderId, status) => {
-    try {
-      const res = await fetch(`/api/admin/orders/${orderId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ status })
-      })
-
-      if (res.ok) {
-        setOrders(orders.map(order =>
-          order.id === orderId ? { ...order, status } : order
-        ))
-      }
-    } catch (err) {
-      console.error('Failed to update order:', err)
+    if (activeTab==='orders') {
+      const timer=setInterval(fetchData,60000)
+      return ()=>clearInterval(timer)
     }
+  }, [refresh, page, activeTab, token, authLoading, isAuthenticated, user])
+
+  const updateOrderStatus = async (id, changes) => {
+    const url = changes.cancel ? `/api/orders/${id}/cancel` : `/api/admin/orders/${id}`
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes)
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || 'Unable to update order')
+    const patch = changes.cancel ? { status: 'cancelled', payment_status: 'cancelled' } : data.order
+    setOrders(current => current.map(order => order.id === id ? { ...order, ...patch } : order))
+    calendar.refetch()
+    setRefresh(n=>n+1)
   }
 
   const updateUserRole = async (userId, role) => {
@@ -156,9 +162,9 @@ function Admin() {
 
   return (
     <div className="admin-page">
-      <div className="admin-container">
+      <div className="admin-container" style={dispatchOnly?{display:"block"}:undefined}>
         {/* Sidebar */}
-        <aside className="admin-sidebar">
+        {!dispatchOnly && <aside className="admin-sidebar">
           <div className="admin-logo">
             <h2>Admin Panel</h2>
           </div>
@@ -203,10 +209,11 @@ function Admin() {
             <span>Logged in as</span>
             <strong>{user?.firstName} {user?.lastName}</strong>
           </div>
-        </aside>
+        </aside>}
 
         {/* Main Content */}
-        <main className="admin-main">
+        <main className="admin-main" style={dispatchOnly?{margin:0,maxWidth:1050,width:'100%',marginInline:'auto'}:undefined}>
+          <a className="btn-outline" href={dispatchOnly?'/admin':'/admin/delivery'}>{dispatchOnly?'← Administration':'Delivery dashboard →'}</a>
           {loading ? (
             <div className="admin-loading">Loading...</div>
           ) : error ? (
@@ -320,59 +327,16 @@ function Admin() {
               {/* Orders Tab */}
               {activeTab === 'orders' && (
                 <div className="admin-orders">
-                  <h1>Orders</h1>
-                  {orders.length === 0 ? (
-                    <p>No orders yet.</p>
-                  ) : (
-                    <div className="admin-table-wrapper">
-                      <table className="admin-table">
-                        <thead>
-                          <tr>
-                            <th>Order #</th>
-                            <th>Customer</th>
-                            <th>Total</th>
-                            <th>Payment</th>
-                            <th>Status</th>
-                            <th>Date</th>
-                            <th>Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {orders.map(order => (
-                            <tr key={order.id}>
-                              <td><strong>{order.order_number}</strong></td>
-                              <td>
-                                {order.first_name} {order.last_name}<br />
-                                <small>{order.email}</small>
-                              </td>
-                              <td>XCG {parseFloat(order.total).toFixed(2)}</td>
-                              <td>{order.payment_method}</td>
-                              <td>
-                                <select
-                                  value={order.status}
-                                  onChange={(e) => updateOrderStatus(order.id, e.target.value)}
-                                  className={`status-select ${order.status}`}
-                                >
-                                  <option value="pending">Pending</option>
-                                  <option value="confirmed">Confirmed</option>
-                                  <option value="processing">Processing</option>
-                                  <option value="shipped">Shipped</option>
-                                  <option value="delivered">Delivered</option>
-                                  <option value="cancelled">Cancelled</option>
-                                </select>
-                              </td>
-                              <td>{new Date(order.created_at).toLocaleDateString()}</td>
-                              <td>
-                                <button className="btn-small" onClick={() => alert('View order details coming soon')}>
-                                  View
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                  <h1>{dispatchOnly?'Delivery dashboard':'Orders'}</h1>
+                  <p>On this page · {orders.filter(o=>!['cancelled','delivered'].includes(o.status) && o.dispatch_decision!=='accepted').length} to review · {orders.filter(o=>o.status==='shipped').length} en route or ready · {orders.filter(o=>o.customer_issue).length} reports</p>
+                  <RouteCalendar calendar={calendar} refresh={()=>setRefresh(n=>n+1)} />
+                  <button onClick={()=>navigate("/admin/delivery")}>Mis entregas ↗</button>
+                  <button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+                  <span> Page {page} </span>
+                  <button disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+                  <button style={{ marginLeft: 20 }} onClick={() => setRefresh(n => n + 1)}>Refresh orders</button>
+                  {!orders.length && <p>No orders yet.</p>}
+                  {orders.filter(o=>!routeDay || o.delivery_date===routeDay).map(order => <DispatchCard settings={calendar.data} messaging={calendar.data?.messaging} refresh={()=>setRefresh(n=>n+1)} runs={calendar.data?.runs || []} key={order.id} order={order} update={updateOrderStatus} />)}
                 </div>
               )}
             </>

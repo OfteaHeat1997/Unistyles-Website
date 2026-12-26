@@ -1,21 +1,23 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getGeneralQuestionUrl } from '../utils/whatsapp'
 
 const faqs = [
   { q: 'How do I place an order?', a: 'Browse our products, add items to your cart, and proceed to checkout. You can also order directly via WhatsApp by clicking the WhatsApp button on any product.' },
-  { q: 'What payment methods do you accept?', a: 'We accept Cash on Delivery (COD), Sentoo (bank, Visa/Mastercard, iDEAL), and direct bank transfer to our MCB account.' },
-  { q: 'How much is delivery?', a: 'Delivery is FREE on orders over XCG 80. For smaller orders, delivery fees range from XCG 0-10 depending on your location in Curacao.' },
-  { q: 'How long does delivery take?', a: 'Most orders within Willemstad are delivered within 1-2 business days. Outer areas (Banda Abou, Banda Ariba) may take 2-3 business days.' },
+  { q: 'What payment methods do you accept?', a: 'Choose cash at pickup or prepay for delivery. Sentoo is shown when available. For bank transfers, request the account details via WhatsApp and use your order number as reference.' },
+  { q: 'How much is delivery?', a: 'Pickup is free. See Shipping for current rates. Your delivery pin and discounted subtotal determine your fee before you pay.' },
+  { q: 'How long does delivery take?', a: 'Select the next available time at checkout. The store confirms your exact time. Bandabou is served on Friday afternoons only.' },
   { q: 'Can I return a product?', a: 'Yes, unused items in original packaging can be returned within 7 days. Perfumes and personal care items are non-returnable for hygiene reasons. Contact us via WhatsApp to arrange a return.' },
   { q: 'Are the products authentic?', a: 'Yes! All our products are 100% authentic, sourced directly from Colombian brands like Leonisa, L\'Bel, Esika, Yanbal, and Cyzone.' },
-  { q: 'How do I track my order?', a: 'You\'ll receive order updates via WhatsApp. You can also check your order status in your account profile or contact us with your order number.' },
+  { q: 'How do I track my order?', a: 'Use your private link or open the order from your profile. Keep the same browser for guest payment and map access.' },
   { q: 'Do you have a physical store?', a: 'We are an online-only store based in Curacao, offering home delivery across the island.' },
   { q: 'How do I find my bra size?', a: 'Check our size guide on any bra product page. If you\'re unsure, contact us via WhatsApp and we\'ll help you find the perfect fit!' },
   { q: 'Can I cancel my order?', a: 'Orders can be cancelled if they haven\'t been shipped yet. Contact us via WhatsApp as soon as possible to request a cancellation.' }
 ]
 
 function FAQ() {
+  const { chat } = useStoreContact()
   const [openIndex, setOpenIndex] = useState(null)
 
   return (
@@ -61,7 +63,7 @@ function FAQ() {
         <div style={{ textAlign: 'center', marginTop: '50px', padding: '30px', background: 'var(--cream-bg)', borderRadius: '10px' }}>
           <h3 style={{ marginBottom: '10px' }}>Still have questions?</h3>
           <p style={{ color: 'var(--dark-warmth)', marginBottom: '20px' }}>Our team is happy to help via WhatsApp</p>
-          <a href={getGeneralQuestionUrl()} className="btn-whatsapp" target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex' }}>
+          <a href={getGeneralQuestionUrl(chat)} className="btn-whatsapp" target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex' }}>
             <i className="fab fa-whatsapp"></i> Chat with Us
           </a>
         </div>

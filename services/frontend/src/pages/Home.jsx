@@ -1,6 +1,8 @@
+import { FreeMinimum } from '../hooks/useDeliveryZones'
 import { Link } from 'react-router-dom'
 import { useMemo } from 'react'
 import { useHomepage, useCategories, useBrands } from '../hooks/useProducts'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 import HeroSlider from '../components/HeroSlider'
 import NewReleasesCarousel from '../components/NewReleasesCarousel'
@@ -49,6 +51,7 @@ const brandConfig = {
 }
 
 function Home() {
+  const { chat } = useStoreContact()
   // Fetch homepage data from Strapi (with fallback to local data)
   const { data: homepageData, isLoading } = useHomepage()
 
@@ -229,7 +232,7 @@ function Home() {
               </div>
               <div className="trust-text">
                 <h4>Free Delivery</h4>
-                <p>On orders over XCG 80</p>
+                <p>On orders from XCG <FreeMinimum /></p>
               </div>
             </div>
             <div className="trust-item">
@@ -304,7 +307,7 @@ function Home() {
               <p>Chat with us on WhatsApp for personal assistance</p>
             </div>
             <a
-              href={getGeneralInquiryUrl()}
+              href={getGeneralInquiryUrl(chat)}
               className="btn-whatsapp"
               target="_blank"
               rel="noopener noreferrer"

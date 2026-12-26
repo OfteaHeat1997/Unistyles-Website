@@ -1,0 +1,49 @@
+.calendar { background:white; border:1px solid #e6dbcf; padding:16px; border-radius:12px; margin:16px 0 }
+.calendar summary,.dispatch summary { font-weight:600; cursor:pointer; padding-block:8px }
+.calendar fieldset { border:0; min-width:0; display:grid; gap:16px }
+.calendar form { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); align-items:end }
+.calendar input,.calendar select,.dispatch input,.dispatch select,.dispatch button,.calendar button {
+  max-width:100%; min-width:0; border-radius:8px; padding:10px; min-height:44px; border:1px solid #ccc
+}
+.calendar select,.calendar input { display:block;width:100% }
+.calendar button,.dispatch button { cursor:pointer }
+.calendar button:disabled,.dispatch button:disabled { opacity:.55;cursor:default }
+.dispatch a { color:#1b534b;text-decoration:underline }
+.dispatch .alert { color:#9b3813;font-weight:600 }
+.stop-index.leaflet-tooltip {background:transparent; color:white; font-weight:700; border:0;box-shadow:none}
+.calendar fieldset, .calendar details, .calendar label, .calendar form {min-width:0}
+.calendar {overflow-wrap:anywhere}
+.dispatch button,.calendar button {margin:3px}
+
+.progress-card {padding:20px; border-radius:14px; background:#163f3a; color:#fff; margin-bottom:18px;line-height:1.55}
+.progress-card small {font-size:11px;letter-spacing:1.6px;color:#eddbc2}
+.progress-card h2 {font:600 30px 'Playfair Display',serif;color:#fff;margin:14px 0}
+.progress-card a:not(.leaflet-container a) {display:block;border-radius:12px;padding:13px;background:#fff2db;color:#163f3a;text-align:center;margin-top:16px;font-weight:600}
+.progress-card .leaflet-container {color:#212521}
+
+.logistics {max-width:980px;margin:auto;padding:16px;background:#faf7f3;color:#302720;line-height:1.55;min-height:80vh}
+.logistics header {padding:20px;background:#193f39;color:white;border-radius:18px}
+.logistics header small {letter-spacing:2px;color:#e6c692}
+.logistics h1 {font:600 32px 'Playfair Display',serif;color:white;margin:6px 0}
+.logistics h2 {font:600 22px 'Playfair Display',serif;margin:20px 0 10px}
+.logistics nav,.actions {display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.logistics button,.actions a {min-height:46px;padding:10px;border:1px solid #e4d7c7;border-radius:12px;background:white;color:#254942;cursor:pointer;font:600 14px inherit;max-width:100%}
+.logistics .btn-shop,.logistics [aria-pressed=true] {background:#204b43;color:white}
+.logistics nav button {flex:1;font-size:14px}
+.metrics,.agenda {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px}
+.metrics button,.agenda>div {text-align:left;padding:14px;border:1px solid #e8dfd3;border-radius:12px;background:white}
+.metrics strong {display:block;font:600 24px Georgia;margin-bottom:8px;overflow-wrap:anywhere}
+.dispatch {background:white;padding:16px;border:1px solid #eee3d7;border-radius:16px;margin-block:16px;line-height:1.8;overflow-wrap:anywhere}
+.dispatch fieldset {border:0;min-width:0;display:grid;gap:8px}
+.calendar input[type=checkbox],.dispatch input[type=checkbox] {display:inline;width:22px;height:22px;min-height:0;vertical-align:middle}
+.calendar textarea {display:block;width:100%;padding:10px;min-height:100px}
+.logistics .calendar,.logistics .dispatch {min-width:0}
+
+.logistics header p,.progress-card>p {color:#f6faf8}
+.logistics nav button {flex:1 0 auto;min-width:fit-content}
+.logistics nav {display:grid;grid-template-columns:repeat(5,auto);gap:4px}
+.logistics nav button {padding:8px 4px;min-width:0;font-size:13px}
+@media(max-width:370px){.logistics nav{grid-template-columns:repeat(3,1fr)}}
+.logistics input,.logistics select,.logistics textarea {font-size:16px;max-width:100%;min-width:0}
+.logistics fieldset {grid-template-columns:minmax(0,1fr)}
+.progress-card .leaflet-container {background:#d6e8ed}

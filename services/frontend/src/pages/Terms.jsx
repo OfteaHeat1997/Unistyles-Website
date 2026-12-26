@@ -1,3 +1,4 @@
+import { FreeMinimum } from '../hooks/useDeliveryZones'
 import { Link } from 'react-router-dom'
 
 function Terms() {
@@ -21,10 +22,10 @@ function Terms() {
         <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>All prices are in XCG (Caribbean Guilder). We strive for accuracy but reserve the right to correct pricing errors. Product images are representative; actual items may vary slightly.</p>
 
         <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>3. Orders & Payment</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Orders are confirmed upon receipt of payment or confirmation of Cash on Delivery. We accept Sentoo, bank transfer, and cash on delivery. All transactions are processed securely.</p>
+        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Delivery requires verified payment. Cash is available for coordinated pickup. Confirm your appointment on the private tracking page.</p>
 
         <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>4. Delivery</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Delivery is available throughout Curacao. Free delivery on orders over XCG 80. Delivery times are estimates and not guaranteed. See our <Link to="/shipping" style={{ color: 'var(--muted-gold)' }}>Shipping Info</Link> page for details.</p>
+        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Delivery is available in covered zones. Free delivery on orders from XCG <FreeMinimum /> after discounts. Delivery times are estimates and not guaranteed. See our <Link to="/shipping" style={{ color: 'var(--muted-gold)' }}>Shipping Info</Link> page for details.</p>
 
         <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>5. Returns & Exchanges</h3>
         <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Returns are accepted within 7 days of delivery for unused items in original packaging. Contact us via WhatsApp to initiate a return. Perfumes and personal care items are non-returnable for hygiene reasons.</p>

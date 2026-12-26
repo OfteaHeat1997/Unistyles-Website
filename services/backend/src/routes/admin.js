@@ -7,7 +7,6 @@ const router = express.Router();
 const { asyncHandler } = require('../middleware/errorHandler');
 const { authenticate } = require('../middleware/auth');
 const db = require('../utils/db');
-const { sendOrderStatusUpdate } = require('../utils/notifications');
 
 // Middleware to check if user is admin
 const requireAdmin = async (req, res, next) => {
@@ -75,7 +74,7 @@ router.get('/users/:id', authenticate, requireAdmin, asyncHandler(async (req, re
     const { id } = req.params;
 
     const result = await db.query(
-        `SELECT id, email, first_name, last_name, phone, role, created_at, updated_at
+        `SELECT id, email, first_name, last_name, phone, is_admin, created_at, updated_at
          FROM users WHERE id = $1`,
         [id]
     );
@@ -152,86 +151,129 @@ router.delete('/users/:id', authenticate, requireAdmin, asyncHandler(async (req,
 // GET /api/admin/orders
 // List all orders (admin only)
 // ===========================================
-router.get('/orders', authenticate, requireAdmin, asyncHandler(async (req, res) => {
-    const { page = 1, limit = 20, status = '' } = req.query;
-    const offset = (page - 1) * limit;
-
+const staff=require('../services/staff');
+staff.register(router,authenticate,requireAdmin);
+router.put('/orders/:id/payment-link',authenticate,requireAdmin,require('./payments').startFromPanel);
+router.get('/connections',authenticate,requireAdmin,asyncHandler(async(req,res)=>{
+    const wa=require('../services/whatsapp');
+    const sentoo=require('../services/sentoo');
+    const {rows:[dbState]}=await db.query("SELECT to_regclass('products') IS NOT NULL AS catalog,to_regclass('directus_collections') IS NOT NULL AS directus");
+    const hasProducts=dbState.catalog && (await db.query('SELECT 1 FROM products LIMIT 1')).rowCount>0;
+    const cache=await require('../utils/redis').ping().catch(()=>null);
+    res.set('Cache-Control','no-store').json({
+        ...dbState,hasProducts,
+        payments:!sentoo.isConfigured()?'off':process.env.SENTOO_SANDBOX==='false'?'live':'sandbox',
+        whatsapp:wa.isConfigured(),signed:!!(process.env.WHATSAPP_APP_SECRET&&process.env.WHATSAPP_VERIFY_TOKEN),
+        gps:require('../services/tracking').enabled()&&cache==='PONG',
+        auto:process.env.DELIVERY_MESSAGES==='true'
+    });
+}));
+router.get('/orders', authenticate, staff.access('driver','pack'), asyncHandler(async (req, res) => {
     let query = `
-        SELECT o.id, o.order_number, o.status, o.total, o.payment_method,
-               o.shipping_address, o.created_at,
+        SELECT o.id, o.channel,o.subtotal,o.discount,o.delivery_fee, o.order_number, o.status, o.total, o.payment_method,
+               o.shipping_address, o.created_at, o.payment_status, o.notes, o.fulfilment, o.run_id,
+               o.packing_stage,o.retry_state,o.retry_fee,o.dispatch_decision,o.appointment,o.priority,o.customer_issue,o.exception,o.recipient,o.reserved_until,
+               CASE WHEN o.fulfilment='pickup' THEN 'pickup' ELSE z.slug END AS area,
+               r.closed, (SELECT status FROM whatsapp_messages WHERE direction='outbound' AND order_id=o.id ORDER BY created_at DESC LIMIT 1) AS wa_status,
+               (SELECT string_agg(kind,', ') FROM shipping_notices n WHERE n.order_id=o.id AND n.result='failed') AS failed_messages,
+               o.handoff_code IS NOT NULL AS needs_code,
+               (SELECT json_agg(e ORDER BY e.id) FROM fulfilment_events e WHERE e.order_id=o.id) AS history,
+               o.delivery_date::text, o.delivery_time_slot,
+               (SELECT json_agg(json_build_object('id',id,'brand',brand,'ref',product_sku,'verified',verified,'missing',missing,'name', product_name, 'quantity', quantity,
+                   'size', size, 'color', color)) FROM order_items WHERE order_id=o.id) AS items,
                u.email, u.first_name, u.last_name
         FROM orders o
+        LEFT JOIN run_calendar r ON r.id=o.run_id
+        LEFT JOIN delivery_zones z ON z.id=o.delivery_zone_id
         LEFT JOIN users u ON o.user_id = u.id
     `;
-    let countQuery = 'SELECT COUNT(*) as count FROM orders';
-    let params = [];
-    let countParams = [];
-
-    if (status) {
-        query += ` WHERE o.status = $1`;
-        countQuery += ` WHERE status = $1`;
-        params.push(status);
-        countParams.push(status);
-    }
-
-    query += ` ORDER BY o.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
-    params.push(limit, offset);
-
-    const [orders, countResult] = await Promise.all([
-        db.query(query, params),
-        db.query(countQuery, countParams)
-    ]);
-
-    res.json({
-        orders: orders.rows,
-        total: parseInt(countResult.rows[0].count),
-        page: parseInt(page),
-        limit: parseInt(limit),
-        totalPages: Math.ceil(countResult.rows[0].count / limit)
-    });
+    res.json(await require('../services/orderFilters')(req,query));
 }));
 
 // ===========================================
 // PUT /api/admin/orders/:id
 // Update order status (admin only)
 // ===========================================
-router.put('/orders/:id', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+router.put('/orders/:id', authenticate, staff.access('pack','driver'), asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const { status, notes } = req.body;
+    const { status, runId, received, failed, code, recipient } = req.body;
+    const { rows: [old] } = await db.query(
+        'SELECT *, delivery_date::text AS day FROM orders WHERE id=$1', [id]);
+    if (!old) return res.status(404).json({ error: 'Order not found' });
+    const oldStatus = old.status;
+    const next = { pending: 'confirmed', awaiting_payment: 'confirmed', confirmed: 'processing',
+        processing: 'shipped', shipped: 'delivered' };
+    const scheduling = runId !== undefined;
+    const failure = failed !== undefined;
+    if (!next[oldStatus] || (status !== oldStatus && status !== next[oldStatus] && !(failure && status==='processing')))
+        return res.status(409).json({error:'Refresh and follow the order steps.'});
+    if (failure && (oldStatus!=='shipped' || status!=='processing' || scheduling ||
+        !['absent','unsafe','address'].includes(failed))) return res.sendStatus(400);
+    if (scheduling && (!Number.isInteger(runId) || runId===old.run_id || oldStatus==='shipped' || status!==oldStatus))
+        return res.status(400).json({error:'Choose a new window before departure.'});
+    const {stage,retryFee,settleRetry}=req.body;
+    const delivery=old.fulfilment==='delivery';
+    const nextStage=!old.packing_stage?'prepared':delivery && old.packing_stage==='prepared' && old.dispatch_decision==='accepted'?'assigned':null;
+    if(stage!==undefined && (!nextStage || stage!==nextStage || oldStatus!=='processing' || status!==oldStatus || scheduling))
+        return res.status(409).json({error:'Check packing and accept the stop before assigning.'});
+    if(retryFee!==undefined && (!delivery || !failure || !Number.isFinite(retryFee) || retryFee<0 ||
+        retryFee>99999 || Number(retryFee.toFixed(2))!==retryFee)) return res.sendStatus(400);
+    if(settleRetry!==undefined && (oldStatus!=='processing' || status!==oldStatus ||
+        !(settleRetry==='paid' && old.retry_state==='accepted' || settleRetry==='waived' && ['proposed','declined','accepted'].includes(old.retry_state))))
+        return res.status(409).json({error:'Review customer consent first.'});
+    if((scheduling || status==='shipped') && ['proposed','accepted','declined'].includes(old.retry_state))
+        return res.status(409).json({error:'Resolve the redelivery fee first.'});
+    if(stage==='prepared' && (await db.query('SELECT FROM order_items WHERE order_id=$1 AND (verified IS NOT TRUE OR missing)',[id])).rowCount)
+        return res.status(409).json({error:'Verifica todos los productos antes de cerrar el paquete.'});
+    if(status==='shipped' && old.packing_stage!==(delivery?'assigned':'prepared'))
+        return res.status(409).json({error:'Finish preparation and route assignment first.'});
+    if (status==='shipped' && old.dispatch_decision!=='accepted')
+        return res.status(409).json({error:'Accept the stop and set a time first.'});
+    if (!failure && !settleRetry && ['processing','shipped'].includes(status) && !scheduling &&
+        (!old.run_id || !(await db.query('SELECT id FROM run_calendar WHERE id=$1 AND NOT closed',[old.run_id])).rowCount))
+        return res.status(409).json({error:'Reschedule before packing or departure.'});
+    if (status==='delivered' && old.handoff_code && (code!==old.handoff_code ||
+        typeof recipient!=='string' || !recipient.trim() || recipient.length>120))
+        return res.status(400).json({error:'Check the recipient and customer code.'});
+    const manual = ['bank_transfer','whatsapp'].includes(old.payment_method)
+        || (old.payment_method === 'cod' && status === 'delivered');
+    if (received && (!manual || received !== true))
+        return res.status(400).json({ error: 'Cannot confirm this payment manually.' });
+    const paid = old.payment_status === 'paid' || received === true;
+    if (!paid && (status === 'delivered' || (old.payment_method !== 'cod' && status !== 'pending' && status !== 'awaiting_payment')))
+        return res.status(409).json({ error: 'Verify payment before proceeding.' });
 
-    const validStatuses = ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled'];
-    if (status && !validStatuses.includes(status)) {
-        return res.status(400).json({ error: 'Invalid status' });
-    }
+    const result = await db.query(`
+        WITH changed AS (
+            UPDATE orders SET status=$2, run_id=$3, exception=$4,
+                packing_stage=CASE WHEN $5 OR (run_id IS DISTINCT FROM $3 AND packing_stage='assigned') THEN 'prepared'
+                    ELSE coalesce($11,packing_stage) END,
+                retry_fee=CASE WHEN $5 THEN $12::numeric ELSE retry_fee END,
+                retry_state=CASE WHEN $5 THEN CASE WHEN $12::numeric>0 THEN 'proposed' END ELSE coalesce($13,retry_state) END,
+                appointment=CASE WHEN $5 OR run_id IS DISTINCT FROM $3 THEN NULL ELSE appointment END,
+                dispatch_decision=CASE WHEN $5 OR run_id IS DISTINCT FROM $3 THEN 'requested' ELSE dispatch_decision END,
+                delivery_date=CASE WHEN $5 THEN NULL ELSE delivery_date END,
+                delivery_time_slot=CASE WHEN $5 THEN NULL ELSE delivery_time_slot END,
+                recipient=$6, payment_status=CASE WHEN $7 THEN 'paid' ELSE payment_status END
+            WHERE id=$1 AND status=$8 AND payment_status=$9 AND run_id IS NOT DISTINCT FROM $10
+              AND packing_stage IS NOT DISTINCT FROM $14 AND retry_state IS NOT DISTINCT FROM $15 AND dispatch_decision=$16 AND payment_method=$18 AND ($17::uuid IS NULL OR EXISTS (SELECT FROM delivery_runs WHERE id=orders.run_id AND driver_id=$17))
+            RETURNING *
+        ), settled AS (
+            UPDATE payments SET status='paid' WHERE order_id IN (SELECT id FROM changed) AND $7
+        )
+        SELECT *, delivery_date::text AS delivery_date FROM changed`,
+        [id,status,failure ? null : runId ?? old.run_id, failure ? failed : scheduling ? null : old.exception,
+         failure,status==='delivered' ? recipient?.trim() : null,received===true,oldStatus,old.payment_status,old.run_id,
+         stage,retryFee,settleRetry,old.packing_stage,old.retry_state,old.dispatch_decision,req.staff==='driver'?req.user.id:null,old.payment_method]);
+    const updatedOrder=result.rows[0];
+    if (!updatedOrder) return res.status(409).json({ error: 'Order changed. Refresh and retry.' });
 
-    // Fetch old status before updating
-    const oldOrder = await db.query('SELECT status FROM orders WHERE id = $1', [id]);
-    const oldStatus = oldOrder.rows[0]?.status;
-
-    const result = await db.query(
-        `UPDATE orders
-         SET status = COALESCE($1, status),
-             notes = COALESCE($2, notes),
-             updated_at = NOW()
-         WHERE id = $3
-         RETURNING *`,
-        [status, notes, id]
-    );
-
-    if (result.rows.length === 0) {
-        return res.status(404).json({ error: 'Order not found' });
-    }
-
-    const updatedOrder = result.rows[0];
-
-    // Send WhatsApp notification if status changed (fire-and-forget)
-    if (status && status !== oldStatus) {
-        sendOrderStatusUpdate(updatedOrder, status).catch(err =>
-            console.error('[Admin] Failed to send status notification:', err.message)
-        );
-    }
-
-    res.json({ order: updatedOrder, message: 'Order updated successfully' });
+    delete updatedOrder.handoff_code;
+    if (oldStatus==='shipped' && status!=='shipped') await require('../services/tracking').stop(id).catch(()=>{});
+    const kind=failure?'incident':scheduling?'rescheduled':stage==='prepared' && !failure && !old.packing_stage?'prepared':
+      status!==oldStatus?(status==='shipped'&&!delivery?'pickup':status):null;
+    if(kind && (delivery||kind!=='prepared')) require('../services/trackingNotice').notify(updatedOrder,kind).catch(()=>console.warn('Notice failed'));
+    res.json({order:staff.project(updatedOrder,req.staff),message:'Order updated successfully'});
 }));
 
 // ===========================================
@@ -250,7 +292,7 @@ router.get('/stats', authenticate, requireAdmin, asyncHandler(async (req, res) =
         db.query(`
             SELECT COALESCE(SUM(total), 0) as total_revenue
             FROM orders
-            WHERE status NOT IN ('cancelled')
+            WHERE payment_status='paid' AND status <> 'cancelled'
         `)
     ]);
 
@@ -262,4 +304,29 @@ router.get('/stats', authenticate, requireAdmin, asyncHandler(async (req, res) =
     });
 }));
 
+const { runs, validPoint } = require('../services/fulfilment');
+
+router.get('/calendar', authenticate, requireAdmin, asyncHandler(async (req,res) => {
+    const zones = await db.query("SELECT slug,name,polygon,fee,free_enabled,is_active,route_cutoff FROM delivery_zones WHERE slug IN ('near','far','bandabou') OR slug LIKE 'custom-%' ORDER BY sort_order");
+    const settings=(await db.query("SELECT key,value FROM settings WHERE key IN ('free_delivery_threshold','dispatch_policy','tracking')")).rows;
+    const values=Object.fromEntries(settings.map(s=>[s.key,s.value]));
+    const holidays=(await db.query('SELECT day::text FROM service_holidays ORDER BY day')).rows.map(h=>h.day);
+    const weekly=(await db.query('SELECT * FROM weekly_routes ORDER BY weekday,window_label')).rows;
+    res.json({sentoo:require('../services/sentoo').isConfigured(),sandbox:process.env.SENTOO_SANDBOX!=='false',tracking:{seconds:20,retry:0,auto:false,...values.tracking,messages:{...require('../services/trackingNotice').defaults,...values.tracking?.messages}},
+        live:require('../services/tracking').enabled(),automatic:process.env.DELIVERY_MESSAGES==='true',messaging:require('../services/whatsapp').isConfigured(),runs:await runs(true),zones:zones.rows,weekly,holidays,
+        policy:{...values.dispatch_policy,threshold:values.free_delivery_threshold}});
+
+}));
+
+router.put('/calendar/zone/:slug', authenticate, requireAdmin, asyncHandler(async (req,res) => {
+    const ring = req.body.polygon;
+    if ((!['near','far','bandabou'].includes(req.params.slug)&&!req.params.slug.startsWith('custom-')) || !Array.isArray(ring) || ring.length>100 ||
+        (ring.length && ring.length<3) || !ring.every(p=>Array.isArray(p) && p.length===2 && validPoint(p)))
+        return res.status(400).json({error:'Invalid zone boundary'});
+    await db.query('UPDATE delivery_zones SET polygon=$1 WHERE slug=$2',[JSON.stringify(ring),req.params.slug]);
+    res.json({saved:true});
+}));
+
+require('../services/routeReport')(router,authenticate,requireAdmin);
+require('../services/dispatch')(router,authenticate,requireAdmin);
 module.exports = router;

@@ -1,6 +1,8 @@
-import { getGeneralQuestionUrl } from '../utils/whatsapp'
+import {useStoreContact} from '../hooks/useStoreContact'
+import {whatsapp} from '../utils/delivery'
 
 function Contact() {
+  const {phone,chat}=useStoreContact()
   return (
     <>
       {/* Hero */}
@@ -29,7 +31,7 @@ function Contact() {
 
             <div style={{ marginBottom: '25px' }}>
               <a
-                href={getGeneralQuestionUrl()}
+                href={whatsapp('Hola, UniStyles.',chat)}
                 className="btn-whatsapp"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -47,7 +49,7 @@ function Contact() {
                 </div>
                 <div>
                   <p style={{ fontWeight: '600', color: 'var(--dark)', marginBottom: '2px' }}>Phone</p>
-                  <a href="tel:+59996736285" style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>+5999 673 6285</a>
+                  <a href={'tel:'+phone} style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>{phone}</a>
                 </div>
               </div>
 

@@ -48,8 +48,22 @@ async function connectWithRetry(maxRetries = 5) {
 // Initiate connection on module load
 connectWithRetry().catch(() => process.exit(1));
 
+const actor=new (require('node:async_hooks').AsyncLocalStorage)();
+async function query(text,params) {
+    const id=actor.getStore();
+    if(!id || !/^\s*(WITH|UPDATE|INSERT|DELETE)/i.test(text)) return pool.query(text,params);
+    const client=await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('app.actor',$1,true)",[id]);
+        const result=await client.query(text,params);
+        await client.query('COMMIT');
+        return result;
+    } catch(e) { await client.query('ROLLBACK'); throw e; }
+    finally {client.release();}
+}
 module.exports = {
-    query: (text, params) => pool.query(text, params),
+    actor,query,
     getClient: () => pool.connect(),
     pool
 };
