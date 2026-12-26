@@ -76,6 +76,23 @@ test('checkout, scheduling, payment and delivery', async t => {
         assert.equal(policy.storeChat,'59997654321');
         assert.ok(policy.address);
     });
+    await t.test('pickup before calendar setup and safe repeated deployment',async()=>{
+        const client=await db.getClient();
+        try {
+            const migrate=require('../src/migrateDelivery');
+            for(let i=0;i<2;i++) await migrate(client,join(__dirname,'../../../database/migrations'));
+        } finally {client.release();}
+        const q=await request('/delivery/quote',{}, {});
+        assert.equal(q.coordinatePickup,true);
+        const body={checkoutKey:randomUUID(),fulfilment:'pickup',coordinatePickup:true,
+            shippingAddress:{name:'Test',phone:'1234567',street:'test',area:'Pickup',city:'Pickup'},
+            items:[{productId:1,quantity:1}],expectedTotal:100,paymentMethod:'cod'};
+        await request('/orders',{}, {...body,fulfilment:'delivery',paymentMethod:'bank_transfer',shippingAddress:{...body.shippingAddress,landmark:'test'}},400);
+        const {order,cookie}=await request('/orders',{},body,201);
+        const tracked=await request('/orders/track/'+order.orderNumber,{cookie});
+        assert.equal(tracked.address.street,q.policy.address);
+        await request('/orders/'+order.id+'/cancel',owner,{});
+    });
     const date=new Date(Date.now()+3*86400000).toISOString().slice(0,10);
     for(const area of ['pickup','near','far']) {
         await request('/admin/calendar',owner,{area,day:date,start:'09:00',end:'12:00',cutoff:date+'T08:00',point:'Shop 1',capacity:8},201);
@@ -107,6 +124,7 @@ test('checkout, scheduling, payment and delivery', async t => {
         assert.equal((await request('/delivery/calculate?area=Other&subtotal=99.99')).fee, null);
     });
     await t.test('private pickup and code verified cash collection',async()=>{
+        await request('/orders',{},{...checkout('Pickup','cod',90,'LESS'),runId:undefined,coordinatePickup:true},409);
         await request('/orders',{},checkout('Santa María','cod',100,'LESS'),400);
         const { order,cookie }=await request('/orders',{},checkout('Pickup','cod',90,'LESS'),201);
         const track='/orders/track/'+order.orderNumber;

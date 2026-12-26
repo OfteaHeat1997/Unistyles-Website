@@ -21,7 +21,7 @@ export default function DeliveryProgress({order:o,offline}) {
   const state=o.status==='processing'?(o.deliveryDate?o.stage||'processing':'failed'):o.status
   const final=['delivered','cancelled'].includes(state)
   const label=pickup && state==='shipped'?'Listo para recoger':pickup && state==='delivered'?'Recogido':
-    !final && !o.deliveryDate?'Vamos a reprogramar':states[state]
+    !final && !o.deliveryDate?(pickup?'Recogida por coordinar':'Vamos a reprogramar'):states[state]
   return <section className="progress-card">
     <small>UNISTYLES · {o.orderNumber}</small>
     <h2>{driver?.nearby&&!stale?'¡Estamos cerca!':label}</h2>

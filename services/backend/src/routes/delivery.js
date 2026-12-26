@@ -20,7 +20,8 @@ router.post('/quote', asyncHandler(async(req,res)=>{
     const zone = await zoneAt(req.body);
     const windows = await runs();
     const policy=(await db.query("SELECT value FROM settings WHERE key='dispatch_policy'")).rows[0].value;
-    res.set('Cache-Control','no-store').json({zone,policy, runs:windows.filter(r=>r.area==='pickup'||r.area===zone?.slug),
+    const coordinatePickup=!(await db.query("SELECT 1 FROM delivery_runs WHERE area='pickup' LIMIT 1")).rowCount;
+    res.set('Cache-Control','no-store').json({zone,policy,coordinatePickup, runs:windows.filter(r=>r.area==='pickup'||r.area===zone?.slug),
         threshold:await getFreeShippingThreshold()});
 }));
 

@@ -31,7 +31,7 @@ router.post('/',
     [
         body('guestEmail').optional().isEmail(),
         body('fulfilment').isIn(['pickup','delivery']),
-        body('runId').isInt({min:1}).toInt(),
+        body('runId').optional().isInt({min:1}).toInt(),
         body('expectedTotal').isFloat({min:0}).toFloat(),
         body('items').isArray({ min: 1 }).withMessage('At least one item required'),
         body('items.*.quantity').isInt({ min: 1, max: 999 }).toInt(),
@@ -77,6 +77,14 @@ router.post('/',
         const pickup = req.body.fulfilment==='pickup';
         if (!pickup && (paymentMethod==='cod' || !shippingAddress.landmark?.trim()))
             return res.status(400).json({error:'Delivery requires prepayment and a landmark.'});
+        if(req.body.runId===undefined){
+            if(!pickup || req.body.coordinatePickup!==true)
+                return res.status(400).json({error:'Choose an available time.'});
+            const {rows:[store]}=await db.query(`SELECT value->>'address' AS address FROM settings
+                WHERE key='dispatch_policy' AND NOT EXISTS(SELECT FROM delivery_runs WHERE area='pickup')`);
+            if(!store?.address) return res.status(409).json({error:'Refresh to choose a pickup time.'});
+            shippingAddress.street=store.address;
+        }
         const client = await db.getClient();
 
         let order;

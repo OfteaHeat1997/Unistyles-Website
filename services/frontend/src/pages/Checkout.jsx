@@ -71,7 +71,9 @@ function Checkout() {
   const selectedZone = pickup ? null : quote?.zone
   const area = pickup ? 'Pickup' : selectedZone?.name
   const windows = (quote?.runs || []).filter(r=>r.area===(pickup?'pickup':selectedZone?.slug))
-  const run = windows.find(r=>String(r.id)===runId)
+  const coordinatePickup=Boolean(pickup && quote?.coordinatePickup && quote.policy?.address && !windows.length)
+  const run = coordinatePickup ? {pickup_point:quote.policy.address,window_label:'Previa coordinación'} :
+    windows.find(r=>String(r.id)===runId)
   const net = Number((total - couponDiscount).toFixed(2))
   const zoneThreshold = quote?.threshold ?? 100
   const needsQuote = !pickup && !selectedZone
@@ -153,13 +155,13 @@ function Checkout() {
             size: item.size || null,
             color: item.color || null
           })),
-          fulfilment:mode, runId:run.id,
+          fulfilment:mode, coordinatePickup, runId:run.id,
           expectedTotal: orderTotal, checkoutKey,channel,
           paymentMethod: formData.paymentMethod,
           shippingAddress: {
             name: `${formData.firstName} ${formData.lastName}`,
             phone: formData.phone, whatsapp: formData.whatsapp || undefined,
-            street: formData.address,
+            street: pickup ? run.pickup_point : formData.address,
             city: area,
             area,
             landmark: formData.landmark || null,
@@ -333,7 +335,7 @@ function Checkout() {
                     {pickup && quote?.policy && <p>Free by appointment · Previa coordinación<br/><a href={mapLink({street:quote.policy.address})} target="_blank" rel="noreferrer">{quote.policy.address} ↗</a><br/>Wait for the ready message before collecting.</p>}
                     {windows.length>0 && <strong>Next available · Próximo horario<br/>{windows[0].day} · {windows[0].window_label}</strong>}
                     {!quote ? <p>Checking availability…</p> : quote.error ? <p>Calendar unavailable</p> :
-                      windows.length ? <label>Choose a time · Horario de Curaçao
+                      coordinatePickup ? <p>Te contactaremos para acordar el día y la hora de recogida.</p> : windows.length ? <label>Choose a time · Horario de Curaçao
                         <select required aria-label="Window" value={runId} onChange={e=>setRunId(e.target.value)}
                           style={{padding:12,width:'100%',marginTop:8}}>
                           <option value="">Select date and time</option>
@@ -342,10 +344,10 @@ function Checkout() {
                       </label> : (pickup || lat) && <p>No available times · Sin horarios disponibles</p>}
                     {run && <div style={{background:'var(--cream-bg)',padding:14}}>
                       <strong>{run.pickup_point || formData.address}</strong>
-                      <p>Request subject to store confirmation. Booking closes · Cierre {run.cutoff}</p>
+                      {!coordinatePickup && <p>Request subject to store confirmation. Booking closes · Cierre {run.cutoff}</p>}
                       <p>Online payment hold · Reserva de pago de hasta 30 min.</p>
                     </div>}
-                    {!windows.length && quote && <>
+                    {!coordinatePickup && !windows.length && quote && <>
                       <button type="button" className="btn-outline" onClick={()=>setRefresh(n=>n+1)}>Refresh times</button>
                       <a className="btn-whatsapp" target="_blank" rel="noreferrer"
                         href={whatsapp('Please confirm '+mode+' availability and price for '+(pickup?'pickup':formData.address)+' · XCG '+net.toFixed(2),chat)}>

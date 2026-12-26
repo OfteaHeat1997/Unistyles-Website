@@ -56,6 +56,9 @@ services:
       args:
         - BUILDKIT_INLINE_CACHE=1
     container_name: unistyles-backend
+    volumes:
+      - ./database/migrations:/app/migrations:ro
+    command: ["sh", "-c", "node src/migrateDelivery.js && exec node src/index.js"]
     expose:
       - "3000"
     environment:
