@@ -30,6 +30,7 @@ services:
     environment:
       # Coolify magic: routes this domain to the frontend service (port 80)
       # and auto-generates the Traefik labels + SSL.
+      - API_UPSTREAM=http://backend:3000
       - SERVICE_FQDN_FRONTEND_80=https://unistylescuracao.com
     depends_on:
       backend:
@@ -56,9 +57,6 @@ services:
       args:
         - BUILDKIT_INLINE_CACHE=1
     container_name: unistyles-backend
-    volumes:
-      - ./database/migrations:/app/migrations:ro
-    command: ["sh", "-c", "node src/migrateDelivery.js && exec node src/index.js"]
     expose:
       - "3000"
     environment:
@@ -166,10 +164,10 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-      - ./database/migrations/002_delivery_zones.sql:/docker-entrypoint-initdb.d/m002.sql:ro
-      - ./database/migrations/003_address_geocoding.sql:/docker-entrypoint-initdb.d/m003.sql:ro
-      - ./database/migrations/004_delivery_policy.sql:/docker-entrypoint-initdb.d/m004.sql:ro
-      - ./database/migrations/005_fulfilment.sql:/docker-entrypoint-initdb.d/m005.sql:ro
+      - ./services/backend/migrations/002_delivery_zones.sql:/docker-entrypoint-initdb.d/m002.sql:ro
+      - ./services/backend/migrations/003_address_geocoding.sql:/docker-entrypoint-initdb.d/m003.sql:ro
+      - ./services/backend/migrations/004_delivery_policy.sql:/docker-entrypoint-initdb.d/m004.sql:ro
+      - ./services/backend/migrations/005_fulfilment.sql:/docker-entrypoint-initdb.d/m005.sql:ro
     restart: unless-stopped
     networks:
       - unistyles-network
