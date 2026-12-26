@@ -1,0 +1,15 @@
+import { useState } from 'react'
+import { recoveredImages } from '../data/recoveredImages'
+
+export default function ProductImage({ product, src, ...props }) {
+  const placeholder = '/images/placeholder.jpg'
+  const candidates = [...new Set([src, product.image, product.legacyImage,
+    recoveredImages[product.slug]].filter(url => url && url !== placeholder)), placeholder]
+  return <ImageSequence key={JSON.stringify(candidates)} candidates={candidates} {...props} />
+}
+
+function ImageSequence({ candidates, ...props }) {
+  const [index, setIndex] = useState(0)
+  return <img {...props} src={candidates[index]} onError={() =>
+    setIndex(i => Math.min(i + 1, candidates.length - 1))} />
+}

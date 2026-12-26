@@ -462,6 +462,7 @@ async function enrichCartItems(cartItems) {
                 quantity: item.quantity,
                 size: item.size,
                 color: item.color,
+                legacyImage: product.legacy_image,
                 image: uploadMap[item.productId]
                     || product.legacy_image || null,
                 inStock: product.in_stock,

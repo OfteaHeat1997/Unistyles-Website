@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { Link } from 'react-router-dom'
 import { useState, useMemo, useCallback } from 'react'
 import { useProductsByCategory } from '../hooks/useProducts'
@@ -522,11 +523,9 @@ function Accessories() {
                   <article key={product.id} className="acc-product-card">
                     <Link to={`/product/${product.id}`}>
                       <div className="acc-card-media">
-                        <img
-                          src={product.image}
+                        <ProductImage product={product}
                           alt={product.name}
                           loading="lazy"
-                          onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }}
                         />
                         {product.badge && (
                           <span className={`acc-card-badge badge-${typeof product.badge === 'string' ? product.badge.toLowerCase().replace(/[^a-z0-9]/g, '_') : product.badge}`}>

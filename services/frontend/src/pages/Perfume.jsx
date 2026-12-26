@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
@@ -604,11 +605,9 @@ function Perfume() {
                   <article key={product.id} className="product-card">
                     <Link to={`/product/${product.id}`}>
                       <div className="card-media">
-                        <img
-                          src={product.image}
+                        <ProductImage product={product}
                           alt={product.name}
                           loading="lazy"
-                          onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }}
                         />
                         {product.badge && (
                           <span className={`card-badge badge-${product.badge}`}>
@@ -779,7 +778,7 @@ function Perfume() {
                       onClick={resetQuiz}
                     >
                       <div className="result-image">
-                        <img src={product.image} alt={product.name} />
+                        <ProductImage product={product} alt={product.name} />
                         {product.matchScore && (
                           <span className="match-badge">{product.matchScore}% Match</span>
                         )}

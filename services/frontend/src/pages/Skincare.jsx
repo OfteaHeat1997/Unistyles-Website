@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { Link } from 'react-router-dom'
 import { useState, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
@@ -575,11 +576,9 @@ function Skincare() {
                   <article key={product.id} className="sc-product-card">
                     <Link to={`/product/${product.id}`}>
                       <div className="sc-card-media">
-                        <img
-                          src={product.image}
+                        <ProductImage product={product}
                           alt={product.name}
                           loading="lazy"
-                          onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }}
                         />
                         {product.badge && (
                           <span className={`sc-card-badge badge-${typeof product.badge === 'string' ? product.badge.toLowerCase().replace(/[^a-z]/g, '_') : product.badge}`}>
@@ -660,7 +659,7 @@ function Skincare() {
                     <div className="sc-step-products">
                       {stepProducts.map(p => (
                         <Link key={p.id} to={`/product/${p.id}`} className="sc-step-product">
-                          <img src={p.image} alt={p.name} onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }} />
+                          <ProductImage product={p} alt={p.name} />
                           <span className="sc-step-product-name">{p.name}</span>
                           <span className="sc-step-product-price">XCG {p.price}</span>
                         </Link>
@@ -788,7 +787,7 @@ function Skincare() {
                     return (
                       <Link key={product.id} to={`/product/${product.id}`} className="sc-quiz-result-card" onClick={closeQuiz}>
                         <div className="sc-quiz-result-img">
-                          <img src={product.image} alt={product.name} onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }} />
+                          <ProductImage product={product} alt={product.name} />
                           <span className="sc-quiz-match">{product.matchScore}% match</span>
                         </div>
                         <div className="sc-quiz-result-info">

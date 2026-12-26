@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { Link } from 'react-router-dom'
 import { useState, useMemo } from 'react'
 import { createPortal } from 'react-dom'
@@ -477,7 +478,7 @@ function Category({ category }) {
                 <div className="product-card-wrapper" key={product.id}>
                   <Link to={`/product/${product.id}`} className="product-card">
                     <div className="product-image">
-                      <img src={product.image} alt={product.name} />
+                      <ProductImage product={product} alt={product.name} />
 
                       {/* Badges */}
                       <div className="badge-stack">
@@ -629,7 +630,7 @@ function Category({ category }) {
               <i className="fas fa-times"></i>
             </button>
             <div className="quick-add-content">
-              <img src={quickAddProduct.image} alt={quickAddProduct.name} />
+              <ProductImage product={quickAddProduct} alt={quickAddProduct.name} />
               <div className="quick-add-details">
                 <h3>{quickAddProduct.name}</h3>
                 <p className="quick-add-price">XCG {quickAddProduct.price}</p>

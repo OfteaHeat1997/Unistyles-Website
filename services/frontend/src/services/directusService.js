@@ -52,6 +52,7 @@ function transformProduct(p) {
     description: p.description,
     price: p.price != null ? parseFloat(p.price) : null,
     compareAtPrice: p.compare_at_price != null ? parseFloat(p.compare_at_price) : null,
+    legacyImage: p.legacy_image,
     image: assetUrl(p.image) || p.legacy_image || '/images/placeholder.jpg',
     gallery: Array.isArray(p.gallery)
       ? p.gallery.map(assetUrl).filter(Boolean)
@@ -124,8 +125,8 @@ function transformBrand(b) {
   };
 }
 
-const PRODUCT_FIELDS = '*,image.*,category_id.*,brand_id.*';
-const PRODUCT_LIST_FIELDS = 'id,legacy_id,slug,ref,name,description,price,compare_at_price,image.*,legacy_image,color,size,style,compression,material,badge,in_stock,featured,gender,fragrance_family,scent_profile,intensity,occasion,season,top_notes,middle_notes,base_notes,volume,concentration,skin_type,skin_concern,application_area,texture,key_ingredients,spf,dermatologist_tested,routine_step,time_of_use,sort_order,category_id.id,category_id.name,category_id.slug,brand_id.id,brand_id.name,brand_id.slug';
+const PRODUCT_FIELDS = '*,image,category_id.*,brand_id.*';
+const PRODUCT_LIST_FIELDS = 'id,legacy_id,slug,ref,name,description,price,compare_at_price,image,legacy_image,color,size,style,compression,material,badge,in_stock,featured,gender,fragrance_family,scent_profile,intensity,occasion,season,top_notes,middle_notes,base_notes,volume,concentration,skin_type,skin_concern,application_area,texture,key_ingredients,spf,dermatologist_tested,routine_step,time_of_use,sort_order,category_id.id,category_id.name,category_id.slug,brand_id.id,brand_id.name,brand_id.slug';
 
 /**
  * Translate Strapi-style sort like "sortOrder:asc" / "name:desc" into
@@ -151,31 +152,35 @@ export async function fetchProducts(options = {}) {
     fields: PRODUCT_LIST_FIELDS,
     limit,
     page,
-    sort: translateSort(sort),
+    sort: [translateSort(sort), 'id'].filter(Boolean).join(','),
     meta: 'filter_count',
   };
-  if (category) params['filter[category_id][slug][_eq]'] = category;
+  if (category) params['filter[category_id][slug][_eq]'] = category === 'perfume' ? 'colonias' : category;
   if (brand) params['filter[brand_id][slug][_eq]'] = brand;
   if (featured !== undefined) params['filter[featured][_eq]'] = featured;
 
-  try {
+  const allPages = options.limit == null && options.page == null;
+  const products = [];
+  const seen = new Set();
+  let total;
+  while (true) {
     const res = await fetch(buildUrl('/products', params));
-    if (!res.ok) throw new Error(`Failed to fetch products: ${res.status}`);
+    if (!res.ok) throw new Error('Failed to fetch products: ' + res.status);
     const data = await parseJsonResponse(res);
-    const total = data.meta?.filter_count ?? data.data?.length ?? 0;
-    return {
-      products: data.data.map(transformProduct),
-      pagination: {
-        page,
-        pageSize: limit,
-        total,
-        pageCount: Math.ceil(total / limit) || 1,
-      },
-    };
-  } catch (e) {
-    console.warn('Products fetch failed:', e.message);
-    return { products: [], pagination: { page: 1, pageSize: limit, total: 0, pageCount: 0 } };
+    if (!Array.isArray(data.data)) throw new Error('Invalid product response');
+    total = data.meta?.filter_count == null ? undefined : Number(data.meta.filter_count);
+    for (const row of data.data) {
+      if (seen.has(row.id)) throw new Error('Duplicate product in pagination');
+      seen.add(row.id);
+      products.push(transformProduct(row));
+    }
+    if (!allPages || products.length >= total || data.data.length < limit) break;
+    params.page++;
   }
+  if (allPages && products.length < total) throw new Error('Incomplete product list');
+  total ??= products.length;
+  const pageSize = allPages ? products.length || limit : limit;
+  return { products, pagination: { page, pageSize, total, pageCount: Math.ceil(total / pageSize) || 1 } };
 }
 
 export async function fetchProduct(idOrSlug) {

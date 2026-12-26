@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { Link } from 'react-router-dom'
 import { useState, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
@@ -514,11 +515,9 @@ function FacialCleansing() {
                   <article key={product.id} className="fc-product-card">
                     <Link to={`/product/${product.id}`}>
                       <div className="fc-card-media">
-                        <img
-                          src={product.image}
+                        <ProductImage product={product}
                           alt={product.name}
                           loading="lazy"
-                          onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }}
                         />
                         {product.badge && (
                           <span className={`fc-card-badge badge-${typeof product.badge === 'string' ? product.badge.toLowerCase().replace(/[^a-z0-9]/g, '_') : product.badge}`}>
@@ -598,7 +597,7 @@ function FacialCleansing() {
                     <div className="fc-step-products">
                       {stepProducts.map(p => (
                         <Link key={p.id} to={`/product/${p.id}`} className="fc-step-product">
-                          <img src={p.image} alt={p.name} onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }} />
+                          <ProductImage product={p} alt={p.name} />
                           <span className="fc-step-product-name">{p.name}</span>
                           <span className="fc-step-product-price">XCG {p.price}</span>
                         </Link>
@@ -726,7 +725,7 @@ function FacialCleansing() {
                     return (
                       <Link key={product.id} to={`/product/${product.id}`} className="fc-quiz-result-card" onClick={closeQuiz}>
                         <div className="fc-quiz-result-img">
-                          <img src={product.image} alt={product.name} onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }} />
+                          <ProductImage product={product} alt={product.name} />
                           <span className="fc-quiz-match">{product.matchScore}% match</span>
                         </div>
                         <div className="fc-quiz-result-info">

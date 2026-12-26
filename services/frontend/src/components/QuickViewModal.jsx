@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
@@ -59,7 +60,7 @@ function QuickViewModal({ product, isOpen, onClose }) {
         <div className="quickview-content">
           {/* Product Image */}
           <div className="quickview-image">
-            <img src={product.image} alt={product.name} />
+            <ProductImage product={product} alt={product.name} />
             {product.badge && (
               <span className={`product-badge ${product.badge === 'New' ? 'new' : 'bestseller'}`}>
                 {product.badge}

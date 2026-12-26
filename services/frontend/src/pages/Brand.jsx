@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { useParams, Link } from 'react-router-dom'
 import { useState, useMemo } from 'react'
 import { useProducts } from '../hooks/useProducts'
@@ -128,7 +129,7 @@ function Brand() {
               {filteredProducts.map(product => (
                 <Link to={`/product/${product.id}`} className="product-card" key={product.id}>
                   <div className="product-image">
-                    <img src={product.image} alt={product.name} loading="lazy" />
+                    <ProductImage product={product} alt={product.name} loading="lazy" />
                     {product.badge && (
                       <span className={`product-badge ${product.badge === 'New' ? 'new' : ''}`}>
                         {product.badge}

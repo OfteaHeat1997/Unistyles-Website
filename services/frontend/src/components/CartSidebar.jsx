@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
@@ -110,8 +111,7 @@ function CartSidebar({ isOpen, onClose }) {
               >
                 {/* Image */}
                 <div style={{ width: '80px', height: '80px', flexShrink: 0 }}>
-                  <img
-                    src={item.image || '/images/placeholder.jpg'}
+                  <ProductImage product={item}
                     alt={item.name}
                     style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '8px' }}
                   />

@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { Link } from 'react-router-dom'
 import { useState, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
@@ -555,11 +556,9 @@ function Sunscreen() {
                   <article key={product.id} className="sun-product-card">
                     <Link to={`/product/${product.id}`}>
                       <div className="sun-card-media">
-                        <img
-                          src={product.image}
+                        <ProductImage product={product}
                           alt={product.name}
                           loading="lazy"
-                          onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }}
                         />
                         {product.badge && (
                           <span className={`sun-card-badge badge-${typeof product.badge === 'string' ? product.badge.toLowerCase().replace(/[^a-z0-9]/g, '_') : product.badge}`}>
@@ -639,7 +638,7 @@ function Sunscreen() {
                     <div className="sun-step-products">
                       {stepProducts.map(p => (
                         <Link key={p.id} to={`/product/${p.id}`} className="sun-step-product">
-                          <img src={p.image} alt={p.name} onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }} />
+                          <ProductImage product={p} alt={p.name} />
                           <span className="sun-step-product-name">{p.name}</span>
                           <span className="sun-step-product-price">XCG {p.price}</span>
                         </Link>
@@ -767,7 +766,7 @@ function Sunscreen() {
                     return (
                       <Link key={product.id} to={`/product/${product.id}`} className="sun-quiz-result-card" onClick={closeQuiz}>
                         <div className="sun-quiz-result-img">
-                          <img src={product.image} alt={product.name} onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }} />
+                          <ProductImage product={product} alt={product.name} />
                           <span className="sun-quiz-match">{product.matchScore}% match</span>
                         </div>
                         <div className="sun-quiz-result-info">

@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { Link } from 'react-router-dom'
 import { useState, useMemo, useCallback } from 'react'
 import { useProductsByCategory } from '../hooks/useProducts'
@@ -356,11 +357,9 @@ function PersonalCare() {
                   <article key={product.id} className="pc-product-card">
                     <Link to={`/product/${product.id}`}>
                       <div className="pc-card-media">
-                        <img
-                          src={product.image}
+                        <ProductImage product={product}
                           alt={product.name}
                           loading="lazy"
-                          onError={(e) => { e.target.src = '/images/placeholder-perfume.svg' }}
                         />
                         {product.badge && (
                           <span className={`pc-card-badge badge-${product.badge}`}>

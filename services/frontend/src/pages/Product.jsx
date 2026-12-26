@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { useParams, Link } from 'react-router-dom'
 import { useState, useEffect, useMemo } from 'react'
 import { useProduct, useProductsByCategory } from '../hooks/useProducts'
@@ -161,8 +162,7 @@ function Product() {
             {/* Product Images — Gallery */}
             <div>
               <div style={{ marginBottom: '15px', borderRadius: '10px', overflow: 'hidden', background: 'var(--light-cream)', position: 'relative' }}>
-                <img
-                  src={mainImage}
+                <ProductImage product={product} src={mainImage}
                   alt={product.name}
                   style={{ width: '100%', height: '500px', objectFit: 'contain' }}
                 />
@@ -191,7 +191,7 @@ function Product() {
                         cursor: 'pointer', padding: 0, background: 'var(--light-cream)'
                       }}
                     >
-                      <img src={img} alt={`${product.name} view ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <ProductImage product={product} src={img} alt={`${product.name} view ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     </button>
                   ))}
                 </div>
@@ -534,7 +534,7 @@ function Product() {
                 {relatedProducts.map((relatedProduct) => (
                   <Link to={`/product/${relatedProduct.id}`} className="product-card" key={relatedProduct.id}>
                     <div className="product-image">
-                      <img src={relatedProduct.image} alt={relatedProduct.name} />
+                      <ProductImage product={relatedProduct} alt={relatedProduct.name} />
                       {relatedProduct.badge && (
                         <span className={`product-badge ${relatedProduct.badge === 'New' ? 'new' : ''}`}>
                           {relatedProduct.badge}

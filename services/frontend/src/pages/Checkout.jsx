@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage'
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
@@ -535,7 +536,7 @@ function Checkout() {
                     borderBottom: '1px solid var(--border-light)'
                   }}>
                     <div style={{ width: '60px', height: '60px', position: 'relative' }}>
-                      <img src={item.image || '/images/placeholder.jpg'} alt={item.name}
+                      <ProductImage product={item} alt={item.name}
                         style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '5px' }} />
                       <span style={{
                         position: 'absolute', top: '-8px', right: '-8px',
