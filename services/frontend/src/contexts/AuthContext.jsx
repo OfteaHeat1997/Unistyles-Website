@@ -1,121 +1,187 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { cartStore } from '../stores/cartStore'
-import { clearSession, getToken, getRefreshToken, saveSession, sessionStorageForUser } from '../utils/session'
+import { SESSION_KEY, getSession, saveSession } from '../utils/session'
+import { SESSION_CHANGE, accountRequest, sessionRequest, renewSession, invalidateSession, logoutSession } from '../utils/api'
 
 const AuthContext = createContext(null)
-
-async function send(path, { method = 'POST', body, token } = {}) {
-  const response = await fetch('/api/' + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(token && {Authorization: 'Bearer ' + token}) },
-    body: body && JSON.stringify(body)
-  })
-  const data = await response.json().catch(() => null)
-  if (!data || !response.ok) {
-    throw Object.assign(new Error(data?.error || data?.errors?.[0]?.msg || 'The account service is unavailable. Try again.'), {
-      status: response.status, needsVerification: data?.needsVerification === true
-    })
-  }
-  return data
-}
+const endedMessage = 'Your session ended. Please sign in again.'
+const unavailable = 'We could not verify your session. Check your connection and try again.'
 
 export function AuthProvider({ children }) {
+  const [session, setSession] = useState(getSession)
+  const current = useRef(session)
   const [user, setUser] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!!session)
   const [error, setError] = useState(null)
-  const [token, setToken] = useState(getToken)
-  const activeRenewal = useRef(null)
+  const [retry, setRetry] = useState(0)
+  const [signingOut, setSigningOut] = useState(false)
+  const attempt = useRef(0)
   const clearError = useCallback(() => setError(null), [])
-  const forget = useCallback(() => {
-    clearSession()
-    setToken(null)
-    setUser(null)
-    cartStore.resetSession()
+  const retrySession = useCallback(() => setRetry(n => n + 1), [])
+
+  const syncSession = useCallback(() => {
+    const next = getSession()
+    const previous = current.current
+    if (previous?.id === next?.id && previous?.token === next?.token) return
+    current.current = next
+    setSession(next)
+    if (previous?.id !== next?.id) {
+      attempt.current++
+      setUser(null)
+      setLoading(!!next)
+      setError(next ? null : endedMessage)
+      cartStore.resetSession()
+    } else if (next) {
+      cartStore.syncWithBackend()
+    }
   }, [])
-  const refreshToken = useCallback(() => {
-    if (activeRenewal.current) return activeRenewal.current
-    const refresh = getRefreshToken()
-    if (!refresh) return Promise.resolve(false)
-    activeRenewal.current = send('auth/refresh', { body: { refreshToken: refresh } })
-      .then(data => {
-        if (getRefreshToken() !== refresh || !data.token || !data.refreshToken) return false
-        const storage = sessionStorageForUser()
-        storage.setItem('token', data.token)
-        storage.setItem('refreshToken', data.refreshToken)
-        setToken(data.token)
-        return true
-      })
-      .catch(e => { if (e.status === 401 && getRefreshToken() === refresh) forget(); return false })
-      .finally(() => { activeRenewal.current = null })
-    return activeRenewal.current
-  }, [forget])
 
   useEffect(() => {
-    let current = true
-    async function init() {
-      const initial = getToken()
-      if (!initial) return
+    const storage = event => {
+      if (event.key === SESSION_KEY || event.key === null) syncSession()
+    }
+    const resume = () => {
+      syncSession()
+      if (current.current && (!user || current.current.expiresAt <= Date.now())) retrySession()
+    }
+    window.addEventListener('storage', storage)
+    window.addEventListener(SESSION_CHANGE, syncSession)
+    window.addEventListener('online', resume)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('focus', resume)
+    syncSession()
+    return () => {
+      window.removeEventListener('storage', storage)
+      window.removeEventListener(SESSION_CHANGE, syncSession)
+      window.removeEventListener('online', resume)
+      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('focus', resume)
+    }
+  }, [syncSession, retrySession, user])
+
+  // Only a verified server response may populate the account UI. A token
+  // rotation keeps the same session ID and must not reset an edited form.
+  const sessionId = session?.id
+  useEffect(() => {
+    const initial = current.current
+    if (!initial || initial.id !== sessionId) return
+    const controller = new AbortController()
+    setLoading(true)
+    sessionRequest(initial, 'auth/me', { method: 'GET', signal: controller.signal }).then(data => {
+      if (controller.signal.aborted || current.current?.id !== initial.id) return
+      if (data.user?.id !== initial.userId) {
+        const latest = getSession()
+        if (latest?.id === initial.id) invalidateSession(latest)
+        return
+      }
+      setUser(data.user)
+      clearError()
+    }).catch(err => {
+      if (controller.signal.aborted || current.current?.id !== initial.id) return
+      if ([401, 403, 404].includes(err.status)) invalidateSession(initial)
+      else {
+        setUser(null)
+        setError(unavailable)
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted && current.current?.id === initial.id) setLoading(false)
+    })
+    return () => controller.abort()
+  }, [sessionId, retry, clearError])
+
+  useEffect(() => {
+    if (!session) return
+    let disposed = false
+    const lifetime = session.expiresAt - Date.now()
+    const early = Math.min(60000, Math.max(0, lifetime / 5))
+    const renew = async () => {
       try {
-        const data = await send('auth/me', { method: 'GET', token: initial })
-        if (!data.user?.id) throw new Error('Unable to verify your account.')
-        if (current && getToken() === initial) setUser(data.user)
-      } catch (e) {
-        if (!current || getToken() !== initial) return
-        if (e.status === 401 && getRefreshToken()) {
-          if (await refreshToken()) cartStore.syncWithBackend()
-        } else if ([401,403,404].includes(e.status)) forget()
-        else setError('Unable to verify your session. Please try again.')
+        await renewSession(session)
+        if (current.current?.id === session.id && !user) retrySession()
+      } catch {
+        if (disposed || current.current?.id !== session.id) return
+        const remaining = session.expiresAt - Date.now()
+        if (remaining <= 0) {
+          setUser(null)
+          setError(unavailable)
+        }
+        // A temporary outage must not erase a valid refresh token.
+        timer = setTimeout(renew, remaining > 0 ? Math.min(30000, remaining) : 30000)
       }
     }
-    init().finally(() => { if (current) setLoading(false) })
-    return () => { current = false }
-  }, [token, forget, refreshToken])
+    let timer = setTimeout(renew, Math.max(0, lifetime - early))
+    return () => { disposed = true; clearTimeout(timer) }
+  }, [session, user, retrySession])
 
   const login = async (email, password, remember = false) => {
     clearError()
+    const sequence = ++attempt.current
     try {
-      const data = await send('auth/login', { body: { email, password } })
-      saveSession(data, remember)
-      setToken(data.token)
+      const data = await accountRequest('auth/login', { body: { email: email.trim(), password } })
+      if (sequence !== attempt.current) return { success: false, error: 'Sign-in was cancelled.' }
+      const next = saveSession(data, remember)
+      current.current = next
+      setSession(next)
       setUser(data.user)
+      setLoading(false)
       await cartStore.mergeGuestCart()
+      if (current.current?.id !== next.id) return { success: false, error: endedMessage }
       return { success: true, user: data.user }
     } catch (e) {
-      setError(e.message)
       return { success: false, error: e.message, needsVerification: e.needsVerification }
     }
   }
+
   const register = async body => {
     clearError()
     try {
-      await send('auth/register', { body })
-      return { success: true, needsVerification: true }
-    } catch (e) { setError(e.message); return { success: false, error: e.message } }
+      const result = await accountRequest('auth/register', { body })
+      if (!result.message && !result.needsVerification) throw new Error('Registration could not be confirmed. Please try again.')
+      return { success: true, needsVerification: !!result.needsVerification }
+    } catch (e) { return { success: false, error: e.message } }
   }
+
   const logout = async () => {
-    const current = getToken()
-    const refresh = getRefreshToken()
-    forget()
+    const previous = current.current
+    ++attempt.current
+    setSigningOut(true)
+    const result = logoutSession(previous)
+    syncSession()
     clearError()
-    if (!current) return true
-    try {
-      await send('auth/logout', { token: current, body: { refreshToken: refresh } })
-      return true
-    } catch { setError('Signed out here. Remote sign-out could not be confirmed.'); return false }
+    const confirmed = await result
+    setSigningOut(false)
+    if (!current.current && !confirmed) setError('Signed out on this device. We could not confirm sign-out on the server.')
+    return confirmed
   }
+
+  const endSession = () => {
+    const active = getSession()
+    if (active && active.id === session?.id) invalidateSession(active)
+    clearError()
+  }
+
+  const request = useCallback((path, options) => sessionRequest(session, path, options), [session])
   const updateProfile = async body => {
     try {
-      const data = await send('users/profile', { method: 'PUT', body, token: getToken() })
+      const data = await request('users/profile', { method: 'PUT', body })
+      if (!session || data.user?.id !== user?.id || current.current?.id !== session.id) throw new Error(endedMessage)
       const updated = { ...user, ...data.user }
       setUser(updated)
-      sessionStorageForUser().setItem('user', JSON.stringify(updated))
       return { success: true, user: updated }
     } catch (e) { return { success: false, error: e.message } }
   }
-  const value = { user, loading, token, error, isAuthenticated: !!user, isAdmin: user?.role === 'admin',
-    login, register, logout, updateProfile, clearError, refreshToken }
+  const value = {
+    user, loading, token: user ? session?.token : null, error, sessionId,
+    isAuthenticated: !!user, isAdmin: user?.role === 'admin', signingOut,
+    canRetrySession: !!session && !user && !loading,
+    login, register, logout, updateProfile, clearError, retrySession, request, endSession,
+    refreshToken: async () => {
+      try { await renewSession(session); return true } catch { return false }
+    }
+  }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
+
 export function useAuth() {
   const value = useContext(AuthContext)
   if (!value) throw new Error('AuthProvider is required')

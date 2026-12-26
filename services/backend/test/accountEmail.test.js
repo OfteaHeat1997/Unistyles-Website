@@ -9,10 +9,11 @@ function mock(name, exports) {
 }
 const mail = [];
 let touched = false;
+mock('utils/redis', {});
 mock('middleware/auth', { authenticate(req, res) { res.sendStatus(401); } });
 mock('utils/db', { query: async () => {
     touched = true;
-    return { rows: [{ id: 'fixture', email: 'test@example.com', is_verified: false }] };
+    return { rows: [{ id: 'fixture', password_hash: 'test-fixture', email: 'test@example.com', is_verified: false }] };
 } });
 mock('utils/notifications', {
     sendPasswordResetEmail: async (_, url) => { mail.push(url); },

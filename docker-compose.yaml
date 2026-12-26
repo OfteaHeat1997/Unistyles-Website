@@ -66,7 +66,6 @@ services:
       - DATABASE_URL=postgresql://unistyles:${DB_PASSWORD}@postgres:5432/unistyles_db
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
       - JWT_SECRET=${JWT_SECRET}
-      - JWT_EXPIRES_IN=7d
       - FRONTEND_URL=${FRONTEND_URL:-https://unistylescuracao.com}
       - DIRECTUS_URL=${DIRECTUS_URL:-https://cms.unistylescuracao.com}
       - SITE_URL=${SITE_URL:-https://unistylescuracao.com}

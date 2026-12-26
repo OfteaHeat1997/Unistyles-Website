@@ -8,6 +8,7 @@ const bcrypt = require('bcryptjs');
 const { body, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
 const db = require('../utils/db');
+const { passwordRule, validationMessages } = require('../utils/accountValidation');
 
 // All routes require authentication (applied in index.js)
 
@@ -66,7 +67,7 @@ router.put('/profile',
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { firstName, lastName, phone } = req.body;
@@ -102,13 +103,13 @@ router.put('/profile',
 // ===========================================
 router.put('/password',
     [
-        body('currentPassword').notEmpty(),
-        body('newPassword').isLength({ min: 8 })
+        body('currentPassword').isString().notEmpty().isLength({ max: 1024 }),
+        passwordRule('newPassword')
     ],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { currentPassword, newPassword } = req.body;
@@ -126,18 +127,18 @@ router.put('/password',
         // Verify current password
         const isValid = await bcrypt.compare(currentPassword, result.rows[0].password_hash);
         if (!isValid) {
-            return res.status(401).json({ error: 'Current password is incorrect' });
+            return res.status(400).json({ error: 'Current password is incorrect' });
         }
 
         // Hash new password
         const newHash = await bcrypt.hash(newPassword, 12);
 
-        await db.query(
-            'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2',
-            [newHash, req.user.id]
+        const updated = await db.query(
+            'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2 AND password_hash = $3 RETURNING id',
+            [newHash, req.user.id, result.rows[0].password_hash]
         );
-
-        res.json({ message: 'Password updated successfully' });
+        if (!updated.rows.length) return res.status(409).json({ error: 'Your password changed. Please sign in again.' });
+        res.json({ message: 'Password updated. Please sign in again.', signInRequired: true });
     })
 );
 
@@ -153,7 +154,7 @@ router.post('/addresses',
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { label, street, area, city, country, landmark, isDefault } = req.body;

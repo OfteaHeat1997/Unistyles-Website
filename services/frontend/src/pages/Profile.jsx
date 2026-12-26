@@ -9,129 +9,111 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 
 function Profile() {
+  const { sessionId } = useAuth()
+  return <AccountProfile key={sessionId} />
+}
+
+const emptyPassword = { currentPassword: '', newPassword: '', confirmPassword: '' }
+
+function AccountProfile() {
   const navigate = useNavigate()
-  const { user, logout, updateProfile, token } = useAuth()
+  const { user, logout, updateProfile, request, endSession } = useAuth()
   const [activeTab, setActiveTab] = useState('profile')
   const [orders, setOrders] = useState([])
-  const [ordersError, setOrdersError] = useState(false)
+  const [ordersError, setOrdersError] = useState('')
   const [ordersLoading, setOrdersLoading] = useState(false)
+  const [page, setPage] = useState(1)
+  const [pages, setPages] = useState(1)
+  const [retry, setRetry] = useState(0)
   const [editing, setEditing] = useState(false)
-  const [formData, setFormData] = useState({
-    firstName: '',
-    lastName: '',
-    email: '',
-    phone: ''
-  })
-  const [passwordData, setPasswordData] = useState({
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: ''
-  })
+  const [saving, setSaving] = useState(false)
+  const [formData, setFormData] = useState({ firstName: '', lastName: '', email: '', phone: '' })
+  const [passwordData, setPasswordData] = useState(emptyPassword)
   const [message, setMessage] = useState({ type: '', text: '' })
 
-  // Initialize form data from user
   useEffect(() => {
-    if (user) {
+    if (user && !editing) {
       setFormData({
-        firstName: user.firstName || '',
-        lastName: user.lastName || '',
-        email: user.email || '',
-        phone: user.phone || ''
+        firstName: user.firstName || '', lastName: user.lastName || '',
+        email: user.email || '', phone: user.phone || ''
       })
     }
-  }, [user])
+  }, [user, editing])
 
-  // Fetch orders when orders tab is active
   useEffect(() => {
-    if (activeTab === 'orders') {
-      fetchOrders()
-    }
-  }, [activeTab])
-
-  const fetchOrders = async () => {
+    if (activeTab !== 'orders') return
+    const controller = new AbortController()
     setOrdersLoading(true)
-    setOrdersError(false)
-    try {
-      const response = await fetch('/api/users/orders', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        if (!Array.isArray(data.orders)) throw new Error('Orders unavailable')
-        setOrders(data.orders)
-      } else setOrdersError(true)
-    } catch (error) {
-      setOrdersError(true)
-    } finally {
-      setOrdersLoading(false)
-    }
-  }
-
-  const handleLogout = async () => {
-    const confirmed = await logout()
-    if (confirmed) navigate('/')
-    else navigate('/login', { state: { notice: 'Signed out here. Remote sign-out could not be confirmed.' } })
-  }
-
-  const handleProfileUpdate = async (e) => {
-    e.preventDefault()
-    setMessage({ type: '', text: '' })
-
-    const result = await updateProfile({
-      firstName: formData.firstName,
-      lastName: formData.lastName,
-      phone: formData.phone
+    setOrdersError('')
+    request('orders?page=' + page + '&limit=10', { method: 'GET', signal: controller.signal }).then(data => {
+      if (controller.signal.aborted) return
+      if (!Array.isArray(data.orders)) throw new Error('Order history is unavailable.')
+      setOrders(data.orders)
+      const { total = data.orders.length, limit = 10 } = data.pagination || {}
+      setPages(Math.max(1, Math.ceil(total / limit)))
+    }).catch(err => {
+      if (!controller.signal.aborted) setOrdersError(err.message)
+    }).finally(() => {
+      if (!controller.signal.aborted) setOrdersLoading(false)
     })
+    return () => controller.abort()
+  }, [activeTab, page, retry, request])
 
+  function showTab(tab) {
+    if (saving || activeTab === tab) return
+    if (tab === 'orders') setOrdersLoading(true)
+    setActiveTab(tab)
+    setEditing(false)
+    setPasswordData(emptyPassword)
+    setMessage({ type: '', text: '' })
+  }
+
+  function handleLogout() {
+    logout()
+    navigate('/login', { replace: true })
+  }
+
+  async function handleProfileUpdate(e) {
+    e.preventDefault()
+    if (!editing || saving) return
+    const firstName = formData.firstName.trim()
+    const lastName = formData.lastName.trim()
+    if (!firstName || !lastName) return setMessage({ type: 'error', text: 'Enter your first and last name.' })
+    setSaving(true)
+    setMessage({ type: '', text: '' })
+    const result = await updateProfile({ firstName, lastName, phone: formData.phone.trim() })
+    setSaving(false)
     if (result.success) {
-      setMessage({ type: 'success', text: 'Profile updated successfully!' })
+      setMessage({ type: 'success', text: 'Profile updated.' })
       setEditing(false)
     } else {
       setMessage({ type: 'error', text: result.error })
     }
   }
 
-  const handlePasswordChange = async (e) => {
+  async function handlePasswordChange(e) {
     e.preventDefault()
+    if (saving) return
+    const { currentPassword, newPassword, confirmPassword } = passwordData
+    if (newPassword !== confirmPassword) return setMessage({ type: 'error', text: 'New passwords do not match.' })
+    if (newPassword.length < 8 || !/[A-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      return setMessage({ type: 'error', text: 'Use at least eight characters, a capital letter and a number.' })
+    }
     setMessage({ type: '', text: '' })
-
-    if (passwordData.newPassword !== passwordData.confirmPassword) {
-      setMessage({ type: 'error', text: 'New passwords do not match' })
-      return
-    }
-
-    if (passwordData.newPassword.length < 8) {
-      setMessage({ type: 'error', text: 'Password must be at least 8 characters' })
-      return
-    }
-
+    setSaving(true)
     try {
-      const response = await fetch('/api/users/password', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          currentPassword: passwordData.currentPassword,
-          newPassword: passwordData.newPassword
-        })
-      })
-
-      const data = await response.json()
-
-      if (response.ok) {
-        setMessage({ type: 'success', text: 'Password changed successfully!' })
-        setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' })
+      const data = await request('users/password', { method: 'PUT', body: { currentPassword, newPassword } })
+      if (!data.message) throw new Error('Password change could not be confirmed. Please try again.')
+      setPasswordData(emptyPassword)
+      if (data.signInRequired) {
+        endSession()
+        navigate('/login', { replace: true, state: { notice: 'Password changed. Sign in with your new password.' } })
       } else {
-        setMessage({ type: 'error', text: data.error || 'Failed to change password' })
+        setMessage({ type: 'success', text: 'Password changed.' })
       }
     } catch (error) {
-      setMessage({ type: 'error', text: 'Failed to change password' })
-    }
+      setMessage({ type: 'error', text: error.message })
+    } finally { setSaving(false) }
   }
 
   const formatDate = (dateString) => {
@@ -196,7 +178,7 @@ function Profile() {
 
               <nav style={{ background: 'var(--white)', borderRadius: '10px', overflow: 'hidden' }}>
                 <button
-                  onClick={() => setActiveTab('profile')}
+                  disabled={saving} onClick={() => showTab('profile')}
                   style={{
                     width: '100%',
                     padding: '15px 20px',
@@ -212,7 +194,7 @@ function Profile() {
                   Profile Information
                 </button>
                 <button
-                  onClick={() => setActiveTab('orders')}
+                  disabled={saving} onClick={() => showTab('orders')}
                   style={{
                     width: '100%',
                     padding: '15px 20px',
@@ -228,7 +210,7 @@ function Profile() {
                   Order History
                 </button>
                 <button
-                  onClick={() => setActiveTab('security')}
+                  disabled={saving} onClick={() => showTab('security')}
                   style={{
                     width: '100%',
                     padding: '15px 20px',
@@ -244,7 +226,7 @@ function Profile() {
                   Security
                 </button>
                 <button
-                  onClick={handleLogout}
+                  onClick={handleLogout} disabled={saving}
                   style={{
                     width: '100%',
                     padding: '15px 20px',
@@ -265,7 +247,7 @@ function Profile() {
             {/* Main Content */}
             <div>
               {message.text && (
-                <div style={{
+                <div role={message.type === 'success' ? 'status' : 'alert'} style={{
                   padding: '12px 20px',
                   borderRadius: '5px',
                   marginBottom: '20px',
@@ -299,14 +281,14 @@ function Profile() {
                   </div>
 
                   <form onSubmit={handleProfileUpdate}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))', gap: '20px' }}>
                       <div>
-                        <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>First Name</label>
-                        <input
+                        <label htmlFor="profile-firstName" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>First Name</label>
+                        <input id="profile-firstName" name="firstName" autoComplete="given-name" required
                           type="text"
                           value={formData.firstName}
                           onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                          disabled={!editing}
+                          disabled={!editing || saving}
                           style={{
                             width: '100%',
                             padding: '12px',
@@ -318,12 +300,12 @@ function Profile() {
                         />
                       </div>
                       <div>
-                        <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Last Name</label>
-                        <input
+                        <label htmlFor="profile-lastName" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Last Name</label>
+                        <input id="profile-lastName" name="lastName" autoComplete="family-name" required
                           type="text"
                           value={formData.lastName}
                           onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                          disabled={!editing}
+                          disabled={!editing || saving}
                           style={{
                             width: '100%',
                             padding: '12px',
@@ -337,8 +319,8 @@ function Profile() {
                     </div>
 
                     <div style={{ marginTop: '20px' }}>
-                      <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email</label>
-                      <input
+                      <label htmlFor="profile-email" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email</label>
+                        <input id="profile-email" name="email" autoComplete="email"
                         type="email"
                         value={formData.email}
                         disabled
@@ -356,12 +338,12 @@ function Profile() {
                     </div>
 
                     <div style={{ marginTop: '20px' }}>
-                      <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Phone (WhatsApp)</label>
-                      <input
+                      <label htmlFor="profile-phone" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Phone (WhatsApp)</label>
+                        <input id="profile-phone" name="phone" autoComplete="tel"
                         type="tel"
                         value={formData.phone}
                         onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                        disabled={!editing}
+                        disabled={!editing || saving}
                         style={{
                           width: '100%',
                           padding: '12px',
@@ -376,7 +358,7 @@ function Profile() {
                     {editing && (
                       <div style={{ display: 'flex', gap: '15px', marginTop: '25px' }}>
                         <button
-                          type="button"
+                          type="button" disabled={saving}
                           onClick={() => {
                             setEditing(false)
                             setFormData({
@@ -398,11 +380,11 @@ function Profile() {
                           Cancel
                         </button>
                         <button
-                          type="submit"
+                          type="submit" disabled={saving}
                           className="btn-shop"
                           style={{ padding: '12px 24px' }}
                         >
-                          Save Changes
+                          {saving ? 'Saving…' : 'Save Changes'}
                         </button>
                       </div>
                     )}
@@ -417,15 +399,20 @@ function Profile() {
 
                   {ordersLoading ? (
                     <div style={{ textAlign: 'center', padding: '40px' }}>
-                      <p>Loading orders...</p>
+                      <p role="status">Loading orders…</p>
                     </div>
-                  ) : ordersError ? <p role="alert">Could not load orders. <button onClick={fetchOrders}>Try again</button></p> : orders.length === 0 ? (
+                  ) : ordersError ? <p role="alert">{ordersError} <button type="button" onClick={() => setRetry(n => n + 1)}>Try again</button></p> : orders.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '40px' }}>
                       <p style={{ color: 'var(--dark-warmth)', marginBottom: '20px' }}>You haven't placed any orders yet.</p>
                       <Link to="/" className="btn-shop">Start Shopping</Link>
                     </div>
                   ) : (
                     <div>
+                      {pages > 1 && <nav aria-label="Order history pages" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+                        <button className="btn-small" disabled={page === 1} onClick={() => setPage(n => n - 1)}>Previous</button>
+                        <span role="status">Page {page} of {pages}</span>
+                        <button className="btn-small" disabled={page >= pages} onClick={() => setPage(n => n + 1)}>Next</button>
+                      </nav>}
                       {orders.map((order) => (
                         <div key={order.id} style={{
                           border: '1px solid var(--border-light)',
@@ -436,7 +423,7 @@ function Profile() {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                             <div>
                               <h4 style={{ marginBottom: '5px' }}>Order #{order.orderNumber}</h4>
-                              <Link to={'/track-order?orderNumber=' + encodeURIComponent(order.orderNumber)}>Track order</Link>
+                              <Link to={'/track-order?order=' + encodeURIComponent(order.orderNumber)}>Track order</Link>
                               <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>
                                 {formatDate(order.createdAt)}
                               </p>
@@ -460,7 +447,7 @@ function Profile() {
                                 {order.itemCount ?? order.items?.length ?? 0} item(s)
                               </span>
                               <span style={{ fontWeight: '600' }}>
-                                XCG {order.total?.toFixed(2) || '0.00'}
+                                {order.total != null && Number.isFinite(Number(order.total)) ? 'XCG ' + Number(order.total).toFixed(2) : 'Total unavailable'}
                               </span>
                             </div>
                           </div>
@@ -476,10 +463,11 @@ function Profile() {
                 <div style={{ background: 'var(--white)', padding: '30px', borderRadius: '10px' }}>
                   <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '25px' }}>Change Password</h2>
 
+                  <p id="profile-password-guide" style={{ marginBottom: 20 }}>Use at least eight characters, a capital letter and a number. After changing your password, sign in again on each device.</p>
                   <form onSubmit={handlePasswordChange}>
                     <div style={{ marginBottom: '20px' }}>
-                      <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Current Password</label>
-                      <input
+                      <label htmlFor="profile-currentPassword" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Current Password</label>
+                        <input id="profile-currentPassword" name="currentPassword" autoComplete="current-password" disabled={saving}
                         type="password"
                         value={passwordData.currentPassword}
                         onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
@@ -495,8 +483,8 @@ function Profile() {
                     </div>
 
                     <div style={{ marginBottom: '20px' }}>
-                      <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>New Password</label>
-                      <input
+                      <label htmlFor="profile-newPassword" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>New Password</label>
+                        <input id="profile-newPassword" name="newPassword" autoComplete="new-password" disabled={saving}
                         type="password"
                         value={passwordData.newPassword}
                         onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
@@ -509,13 +497,13 @@ function Profile() {
                           borderRadius: '5px',
                           fontSize: '14px'
                         }}
-                        placeholder="At least 8 characters"
+                        aria-describedby="profile-password-guide"
                       />
                     </div>
 
                     <div style={{ marginBottom: '25px' }}>
-                      <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Confirm New Password</label>
-                      <input
+                      <label htmlFor="profile-confirmPassword" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Confirm New Password</label>
+                        <input id="profile-confirmPassword" name="confirmPassword" autoComplete="new-password" disabled={saving}
                         type="password"
                         value={passwordData.confirmPassword}
                         onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
@@ -531,11 +519,11 @@ function Profile() {
                     </div>
 
                     <button
-                      type="submit"
+                      type="submit" disabled={saving}
                       className="btn-shop"
                       style={{ padding: '12px 24px' }}
                     >
-                      Change Password
+                      {saving ? 'Updating…' : 'Change Password'}
                     </button>
                   </form>
                 </div>

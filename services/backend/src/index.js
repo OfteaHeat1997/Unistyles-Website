@@ -107,10 +107,17 @@ app.use('/api/', limiter);
 // Stricter rate limit for auth routes
 const authLimiter = rateLimit({
     windowMs: 60 * 60 * 1000, // 1 hour
-    max: 10, // limit each IP to 10 login attempts per hour
+    max: 10, // limit unsuccessful sign-ins per hour
+    skipSuccessfulRequests: true,
     message: { error: 'Too many login attempts, please try again later.' },
 });
 app.use('/api/auth/login', authLimiter);
+const accountMailLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 10,
+    message: { error: 'Too many account requests. Try again later.' }
+});
+app.use(['/api/auth/register', '/api/auth/resend-verification', '/api/auth/forgot-password',
+    '/api/auth/reset-password', '/api/auth/verify-email', '/api/users/password'], accountMailLimiter);
 
 // Stricter rate limit for coupon validation (prevent enumeration)
 const couponLimiter = rateLimit({

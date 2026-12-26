@@ -1,12 +1,15 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
+import { accountRequest } from '../utils/api'
+import { accountReturnPath } from '../utils/session'
 import { getAccountHelpUrl } from '../utils/whatsapp'
 
 function Login() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { login, isAuthenticated, error: authError, clearError } = useAuth()
+  const { user, login, isAuthenticated, loading: checking, error: authError, clearError,
+    signingOut, canRetrySession, retrySession, logout } = useAuth()
   const [formData, setFormData] = useState({ email: '', password: '' })
   const [error, setError] = useState('')
   const [remember, setRemember] = useState(false)
@@ -14,20 +17,18 @@ function Login() {
   const [notice, setNotice] = useState(location.state?.notice || '')
   const [loading, setLoading] = useState(false)
 
+  const [resending, setResending] = useState(false)
+  const busy = loading || checking || signingOut || resending
+
   // Redirect if already authenticated
   useEffect(() => {
-    if (isAuthenticated) {
-      const from = location.state?.from?.pathname || '/'
-      navigate(from, { replace: true })
+    if (isAuthenticated && !checking && !loading) {
+      navigate(accountReturnPath(location.state?.from, user?.role), { replace: true })
     }
-  }, [isAuthenticated, navigate, location])
-
-  // Clear auth errors on mount
-  useEffect(() => {
-    clearError()
-  }, [clearError])
+  }, [isAuthenticated, checking, loading, navigate, location.state, user?.role])
 
   const handleChange = (e) => {
+    clearError()
     setFormData({ ...formData, [e.target.name]: e.target.value })
     setError('')
     setVerify(false)
@@ -36,7 +37,10 @@ function Login() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (busy) return
     setError('')
+    setNotice('')
+    setVerify(false)
     setLoading(true)
 
     try {
@@ -45,10 +49,6 @@ function Login() {
       if (!result.success) {
         setError(result.error)
         setVerify(!!result.needsVerification)
-      } else {
-        // Navigate to previous page or home
-        const from = location.state?.from?.pathname || '/'
-        navigate(from, { replace: true })
       }
     } catch (err) {
       setError(err.message || 'Login failed')
@@ -69,24 +69,30 @@ function Login() {
           </p>
 
           {notice && <p role="status">{notice}</p>}
+          {signingOut && <p role="status">Signing out…</p>}
+          {checking && <p role="status">Checking your session…</p>}
+          {authError && !error && !signingOut && <p role="alert">{authError}</p>}
+          {canRetrySession && <div style={{ margin: '16px 0', display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+            <button type="button" className="btn-small" disabled={busy} onClick={retrySession}>Retry session</button>
+            <button type="button" className="btn-small" disabled={busy} onClick={logout}>Sign out on this device</button>
+          </div>}
           {error && (
-            <div style={{ background: verify ? '#FFF3E0' : 'var(--error-bg)', color: verify ? '#E65100' : 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
+            <div role="alert" style={{ background: verify ? '#FFF3E0' : 'var(--error-bg)', color: verify ? '#E65100' : 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
               {error}
               {verify && (
-                <button onClick={async () => {
+                <button type="button" disabled={busy} onClick={async () => {
+                  if (busy) return
+                  setResending(true)
                   try {
-                    const res = await fetch('/api/auth/resend-verification', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ email: formData.email })
-                    })
-                    const data = await res.json()
-                    if (!res.ok || !data.message) throw new Error()
+                    const data = await accountRequest('auth/resend-verification', { body: { email: formData.email.trim() } })
+                    if (!data.message) throw new Error('Verification could not be requested. Try again.')
                     setError('')
-                    setNotice(data.message)
-                  } catch { setError('Failed to resend. Try again later.') }
+                    setVerify(false)
+                    setNotice('If your account still needs verification, check your inbox and spam folder for a new link.')
+                  } catch (e) { setError(e.message) }
+                  finally { setResending(false) }
                 }} style={{ display: 'block', marginTop: '8px', background: 'none', border: 'none', color: '#E65100', textDecoration: 'underline', cursor: 'pointer', fontSize: '13px', padding: 0 }}>
-                  Resend verification email
+                  {resending ? 'Requesting…' : 'Resend verification email'}
                 </button>
               )}
             </div>
@@ -94,9 +100,9 @@ function Login() {
 
           <form onSubmit={handleSubmit}>
             <div style={{ marginBottom: '20px' }}>
-              <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email</label>
+              <label htmlFor="login-email" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email</label>
               <input
-                type="email"
+                id="login-email" type="email" disabled={busy || canRetrySession}
                 name="email" aria-label="Email" autoComplete="email"
                 value={formData.email}
                 onChange={handleChange}
@@ -107,9 +113,9 @@ function Login() {
             </div>
 
             <div style={{ marginBottom: '20px' }}>
-              <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Password</label>
+              <label htmlFor="login-password" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Password</label>
               <input
-                type="password"
+                id="login-password" type="password" disabled={busy || canRetrySession}
                 name="password" aria-label="Password" autoComplete="current-password"
                 value={formData.password}
                 onChange={handleChange}
@@ -119,9 +125,9 @@ function Login() {
               />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-                <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+                <input type="checkbox" disabled={busy || canRetrySession} checked={remember} onChange={e => setRemember(e.target.checked)} />
                 Remember me
               </label>
               <Link to="/forgot-password" style={{ fontSize: '13px', color: 'var(--muted-gold)' }}>Forgot password?</Link>
@@ -130,8 +136,8 @@ function Login() {
             <button
               type="submit"
               className="btn-shop"
-              disabled={loading}
-              style={{ width: '100%', padding: '15px', opacity: loading ? 0.7 : 1 }}
+              disabled={busy || canRetrySession}
+              style={{ width: '100%', padding: '15px', opacity: busy || canRetrySession ? 0.7 : 1 }}
             >
               {loading ? 'Signing in...' : 'Sign In'}
             </button>
@@ -140,7 +146,7 @@ function Login() {
           <div style={{ marginTop: '25px', textAlign: 'center' }}>
             <p style={{ fontSize: '14px', color: 'var(--charcoal)' }}>
               Don't have an account?{' '}
-              <Link to="/register" style={{ color: 'var(--muted-gold)', fontWeight: '500' }}>Create one</Link>
+              <Link to="/register" state={{ from: location.state?.from }} style={{ color: 'var(--muted-gold)', fontWeight: '500' }}>Create one</Link>
             </p>
           </div>
 

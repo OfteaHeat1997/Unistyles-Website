@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
+import { accountReturnPath } from '../utils/session'
 import { useAuth } from '../contexts/AuthContext'
 
 function Register() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { register, isAuthenticated, clearError } = useAuth()
+  const { user, register, isAuthenticated, loading: checking, clearError } = useAuth()
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
@@ -20,10 +21,10 @@ function Register() {
   // Redirect if already authenticated
   useEffect(() => {
     if (isAuthenticated) {
-      const from = location.state?.from?.pathname || '/'
+      const from = accountReturnPath(location.state?.from, user?.role)
       navigate(from, { replace: true })
     }
-  }, [isAuthenticated, navigate, location])
+  }, [isAuthenticated, navigate, location, user?.role])
 
   // Clear auth errors on mount
   useEffect(() => {
@@ -39,6 +40,11 @@ function Register() {
     e.preventDefault()
     setError('')
 
+    if (loading || checking) return
+    if (!formData.firstName.trim() || !formData.lastName.trim()) {
+      setError('Enter your first and last name.')
+      return
+    }
     if (formData.password !== formData.confirmPassword) {
       setError('Passwords do not match')
       return
@@ -53,10 +59,10 @@ function Register() {
 
     try {
       const result = await register({
-        firstName: formData.firstName,
-        lastName: formData.lastName,
-        email: formData.email,
-        phone: formData.phone,
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        email: formData.email.trim(),
+        phone: formData.phone.trim(),
         password: formData.password
       })
 
@@ -64,7 +70,9 @@ function Register() {
         setError(result.error)
       } else {
         navigate('/login', { replace: true, state: { from: location.state?.from,
-          notice: 'Account created. Check your email and open the verification link before signing in.' } })
+          notice: result.needsVerification
+            ? 'Account created. Check your inbox and spam folder for the verification link. If it does not arrive, sign in to request another.'
+            : 'Account created. You can now sign in.' } })
       }
     } catch (err) {
       setError(err.message || 'Registration failed')
@@ -81,22 +89,22 @@ function Register() {
             Create Account
           </h1>
           <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', marginBottom: '30px' }}>
-            Join Unistyles for exclusive offers
+            Create your UniStyles account to see your orders.
           </p>
 
           {error && (
-            <div style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
+            <div role="alert" style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
               {error}
             </div>
           )}
 
           <form onSubmit={handleSubmit}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', marginBottom: '20px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))', gap: '15px', marginBottom: '20px' }}>
               <div>
-                <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>First Name *</label>
+                <label htmlFor="register-firstName" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>First Name *</label>
                 <input
                   type="text"
-                  name="firstName" aria-label="first Name"
+                  id="register-firstName" name="firstName" autoComplete="given-name" disabled={loading || checking}
                   value={formData.firstName}
                   onChange={handleChange}
                   required
@@ -104,10 +112,10 @@ function Register() {
                 />
               </div>
               <div>
-                <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Last Name *</label>
+                <label htmlFor="register-lastName" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Last Name *</label>
                 <input
                   type="text"
-                  name="lastName" aria-label="last Name"
+                  id="register-lastName" name="lastName" autoComplete="family-name" disabled={loading || checking}
                   value={formData.lastName}
                   onChange={handleChange}
                   required
@@ -117,10 +125,10 @@ function Register() {
             </div>
 
             <div style={{ marginBottom: '20px' }}>
-              <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email *</label>
+              <label htmlFor="register-email" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email *</label>
               <input
                 type="email"
-                name="email" aria-label="email"
+                id="register-email" name="email" autoComplete="email" disabled={loading || checking}
                 value={formData.email}
                 onChange={handleChange}
                 required
@@ -130,10 +138,10 @@ function Register() {
             </div>
 
             <div style={{ marginBottom: '20px' }}>
-              <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Phone (WhatsApp)</label>
+              <label htmlFor="register-phone" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Phone (WhatsApp)</label>
               <input
                 type="tel"
-                name="phone" aria-label="phone"
+                id="register-phone" name="phone" autoComplete="tel" disabled={loading || checking}
                 value={formData.phone}
                 onChange={handleChange}
                 style={{ width: '100%', padding: '14px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
@@ -142,23 +150,24 @@ function Register() {
             </div>
 
             <div style={{ marginBottom: '20px' }}>
-              <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Password *</label>
+              <label htmlFor="register-password" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Password *</label>
               <input
                 type="password"
-                name="password" aria-label="password"
+                id="register-password" name="password" autoComplete="new-password" disabled={loading || checking} minLength={8}
                 value={formData.password}
                 onChange={handleChange}
                 required
                 style={{ width: '100%', padding: '14px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
-                placeholder="Use at least 8 characters, a capital letter and a number"
+                aria-describedby="register-password-guide"
               />
+              <p id="register-password-guide" style={{ fontSize: 13, marginTop: 6 }}>Use at least 8 characters, an uppercase letter and a number.</p>
             </div>
 
             <div style={{ marginBottom: '25px' }}>
-              <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Confirm Password *</label>
+              <label htmlFor="register-confirmPassword" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Confirm Password *</label>
               <input
                 type="password"
-                name="confirmPassword" aria-label="confirm Password"
+                id="register-confirmPassword" name="confirmPassword" autoComplete="new-password" disabled={loading || checking} minLength={8}
                 value={formData.confirmPassword}
                 onChange={handleChange}
                 required
@@ -174,7 +183,7 @@ function Register() {
             <button
               type="submit"
               className="btn-shop"
-              disabled={loading}
+              disabled={loading || checking}
               style={{ width: '100%', padding: '15px', opacity: loading ? 0.7 : 1 }}
             >
               {loading ? 'Creating account...' : 'Create Account'}
@@ -184,7 +193,7 @@ function Register() {
           <div style={{ marginTop: '25px', textAlign: 'center' }}>
             <p style={{ fontSize: '14px', color: 'var(--charcoal)' }}>
               Already have an account?{' '}
-              <Link to="/login" style={{ color: 'var(--muted-gold)', fontWeight: '500' }}>Sign in</Link>
+              <Link to="/login" state={{ from: location.state?.from }} style={{ color: 'var(--muted-gold)', fontWeight: '500' }}>Sign in</Link>
             </p>
           </div>
         </div>
