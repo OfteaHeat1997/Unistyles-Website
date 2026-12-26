@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const express = require('express');
 const { once } = require('node:events');
 
+delete process.env.DIRECTUS_URL;
 const products = [
     { id: 1, category_slug: 'bras', price: 110, name: 'Bra', in_stock: true, stock_quantity: 3,
         variants: [

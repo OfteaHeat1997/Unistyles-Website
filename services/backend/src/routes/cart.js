@@ -1,4 +1,5 @@
 const express = require('express');
+const { cartProducts } = require('../services/cartProducts');
 const { randomUUID } = require('node:crypto');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { authenticate } = require('../middleware/auth');
@@ -42,11 +43,7 @@ function combine(items, input, increment) {
 async function describe(items, changed, connection) {
     if (!items.length) return { items: [], itemCount: 0, subtotal: 0 };
     const ids = [...new Set(items.map(i => Number(i.productId)))];
-    const { rows } = await connection.query(`
-        SELECT p.id, p.ref, p.name, p.slug, p.price, p.image, p.gallery, p.variants, p.in_stock, p.size, p.color,
-               p.stock_quantity, c.slug AS category_slug
-        FROM products p LEFT JOIN categories c ON c.id = p.category_id
-        WHERE p.id = ANY($1)`, [ids]);
+    const rows = await cartProducts(ids, connection);
     const products = new Map(rows.map(p => [Number(p.id), p]));
     const lines = items.map(item => {
         const product = products.get(Number(item.productId));
@@ -174,7 +171,7 @@ router.post('/merge', asyncHandler(async (req, res) => {
     }
 }));
 router.use((err, req, res, next) => {
-    if ([400, 401, 404, 409].includes(err.statusCode)) return res.status(err.statusCode).json({ error: err.message });
+    if ([400, 401, 404, 409, 503].includes(err.statusCode)) return res.status(err.statusCode).json({ error: err.message });
     next(err);
 });
 module.exports = router;
