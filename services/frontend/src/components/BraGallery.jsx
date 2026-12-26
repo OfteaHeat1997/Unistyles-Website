@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { coverColor, getBraViews } from '../utils/braGallery'
+import { getProductViews } from '../utils/braGallery'
 import ProductImage from './ProductImage'
 import './BraGallery.css'
 
-export default function BraGallery({ product, color }) {
+export default function ProductGallery({ product, color = '', referenceOnly = false }) {
   const [selected, setSelected] = useState(null)
   const [failed, setFailed] = useState([])
   const dialog = useRef(null)
   const touch = useRef(null)
-  const views = getBraViews(product, color).filter(({ url }) => !failed.includes(url))
+  const views = getProductViews(product, color).filter(({ url }) => !failed.includes(url))
   const index = Math.max(0, views.findIndex(photo => photo.url === selected))
   const current = views[index]
   const multiple = views.length > 1
@@ -47,18 +47,20 @@ export default function BraGallery({ product, color }) {
   }
 
   if (!current) return <>
-    <ProductImage product={product} alt={product.name} className="bh-single" />
-    {coverColor(product) && <p className="bh-count">Shown in {coverColor(product)} · Photo unavailable for this selection</p>}
+    <ProductImage alt="Photo pending" className="bh-single" />
+    <p className="bh-count" role="status">{color ? 'No photo available for ' + color + '.' : 'Photo unavailable.'}</p>
   </>
-  const alt = product.name + ' ' + product.ref + (multiple ? ' — ' + current.label : '')
-  const caption = multiple ? current.label + ' · ' + (index + 1) + ' / ' + views.length : product.ref
+  const title = [product.name, product.ref, referenceOnly ? 'Reference photo' : color].filter(Boolean).join(' · ')
+  const alt = title + ' — ' + current.label
+  const caption = multiple ? current.label + ' · ' + (index + 1) + ' / ' + views.length : title
   const picture = <img key={current.url} src={current.url} alt={alt} onError={() => skip(current.url)} />
   const arrows = multiple && <>
     <button className="bh-arrow bh-prev" type="button" aria-label="Previous photo" onClick={() => move(-1)}>‹</button>
     <button className="bh-arrow bh-next" type="button" aria-label="Next photo" onClick={() => move(1)}>›</button>
   </>
   const strip = multiple && <div className="bh-strip" role="group" aria-label="Product views">
-    {views.map(({ url, label }) => <button key={url} type="button" aria-pressed={url === current.url}
+    {views.map(({ url, label }, i) => <button key={url} type="button" aria-pressed={url === current.url}
+      aria-label={label + ', photo ' + (i + 1) + ' of ' + views.length}
       onClick={() => setSelected(url)}>
       <img src={url} alt="" onError={() => skip(url)} />
       <span>{label}</span>
@@ -66,8 +68,10 @@ export default function BraGallery({ product, color }) {
   </div>
 
   return <section className="bh-gallery" aria-label="Product photos" onKeyDown={onKey}>
+    {referenceOnly && <p role="status" className="bh-reference">Reference photo only. No verified photo for {color}.</p>}
     <div className="bh-frame" {...swipe}>
       <button className="bh-open" type="button" aria-label={'Enlarge ' + alt}
+        aria-haspopup="dialog"
         onClick={() => dialog.current.showModal()}>
         {picture}
         <span className="bh-expand" aria-hidden="true">⤢</span>
@@ -76,7 +80,7 @@ export default function BraGallery({ product, color }) {
     </div>
     {multiple && <div className="bh-count" aria-live="polite">{caption}</div>}
     {strip}
-    <dialog ref={dialog} className="bh-dialog" aria-label={product.name + ' ' + product.ref}
+    <dialog ref={dialog} className="bh-dialog" aria-label={title}
       onClick={event => { if (event.target === event.currentTarget) dialog.current.close() }}>
       <div className="bh-viewer">
         <div className="bh-heading"><span aria-live="polite">{caption}</span>

@@ -20,7 +20,7 @@ export function availableBraVariants(product) {
   })
 }
 
-function compareSizes(a, b) {
+export function compareSizes(a, b) {
   const first = letterSizes.indexOf(a)
   const second = letterSizes.indexOf(b)
   if (first !== -1 || second !== -1) return first - second

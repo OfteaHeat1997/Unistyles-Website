@@ -1,19 +1,26 @@
-import BraGallery from '../components/BraGallery'
-import { getBraViews, initialBraVariant } from '../utils/braGallery'
-import { availableBraVariants, normalizeBraSize } from '../utils/braFilters'
+import ProductGallery from '../components/BraGallery'
+import { changeBraVariant, coverColor, getBraViews, initialBraVariant } from '../utils/braGallery'
+import { availableBraVariants, compareSizes, normalizeBraColor, normalizeBraSize } from '../utils/braFilters'
 import ProductImage from '../components/ProductImage'
-import { useParams, useLocation, Link } from 'react-router-dom'
+import { useParams, useSearchParams, Link } from 'react-router-dom'
 import { useState, useEffect, useMemo } from 'react'
 import { useProduct, useProductsByCategory } from '../hooks/useProducts'
 import { cartStore } from '../stores/cartStore'
 import { getProductInquiryUrl } from '../utils/whatsapp'
 import { useAuth } from '../contexts/AuthContext'
 
+const swatches = {
+  beige: '#dcc1a1', blanco: '#ffffff', negro: '#232323', verde: '#176451',
+  gris: '#a3a5a6', rojo: '#b52432', orange: '#e65f38', mandarin: '#ff9439',
+  'dark red': '#74223b', habano: '#a57456'
+}
+
 function Product() {
   const { id } = useParams()
-  const { search } = useLocation()
-  const [selectedSize, setSelectedSize] = useState('')
-  const [selectedColor, setSelectedColor] = useState('')
+  const [filters, setFilters] = useSearchParams()
+  const [otherSize, setOtherSize] = useState('')
+  const [otherColor, setOtherColor] = useState('')
+  const [selectionNotice, setSelectionNotice] = useState('')
   const [quantity, setQuantity] = useState(1)
   const [reviews, setReviews] = useState([])
   const [reviewSummary, setReviewSummary] = useState(null)
@@ -23,13 +30,20 @@ function Product() {
   const { user, isAuthenticated, token } = useAuth()
 
   // Product detail includes the gallery and variant stock from Directus.
-  const { data: product, isLoading, error } = useProduct(id)
+  const { data: product, isLoading, error, refetch } = useProduct(id)
 
   // Get category slug for related products
   const categorySlug = product?.category?.slug || product?.categorySlug
 
   const isBra = categorySlug === 'bras'
+  const showGallery = isBra || (categorySlug === 'bloqueador' && product.galleryViews?.length > 0)
   const braVariants = useMemo(() => isBra ? availableBraVariants(product) : [], [isBra, product])
+  // Resolve the URL against fresh inventory before displaying a photo or enabling purchase.
+  const chosenVariant = isBra
+    ? initialBraVariant(product, braVariants, normalizeBraSize(filters.get('size')), filters.get('color'))
+    : undefined
+  const selectedSize = isBra ? chosenVariant?.size || '' : otherSize
+  const selectedColor = isBra ? chosenVariant?.color || '' : otherColor
   const categoryPath = categorySlug === 'colonias' ? 'perfume' : categorySlug
 
   // Fetch related products from same category
@@ -46,21 +60,15 @@ function Product() {
       .slice(0, 4)
   }, [relatedData?.products, product])
 
-  // Restore a matching SKU, never a cross-product of separate size/colour lists.
   useEffect(() => {
     if (!product) return
     setQuantity(1)
+    setSelectionNotice('')
     if (!isBra) {
-      setSelectedColor(product.color || '')
-      setSelectedSize(product.size || '')
-      return
+      setOtherColor(product.color || '')
+      setOtherSize(product.size || '')
     }
-    const filters = new URLSearchParams(search)
-    const size = normalizeBraSize(filters.get('size') || '')
-    const initial = initialBraVariant(product, braVariants, size, filters.get('color'))
-    setSelectedSize(initial?.size || '')
-    setSelectedColor(initial?.color || '')
-  }, [product, isBra, braVariants, search])
+  }, [product, isBra])
 
   // Fetch reviews
   useEffect(() => {
@@ -107,7 +115,16 @@ function Product() {
     )
   }
 
-  if (!product || error) {
+  if (error) {
+    return (
+      <div role="alert" style={{ padding: '100px 20px', textAlign: 'center' }}>
+        <h2>Could not load this product</h2>
+        <button type="button" className="btn-shop" onClick={() => refetch()}>Try again</button>
+      </div>
+    )
+  }
+
+  if (!product) {
     return (
       <div style={{ padding: '100px 20px', textAlign: 'center' }}>
         <h2>Product not found</h2>
@@ -118,27 +135,39 @@ function Product() {
 
   const whatsappUrl = getProductInquiryUrl({ name: product.name, ref: product.ref, size: selectedSize, color: selectedColor })
 
-  const chosenVariant = braVariants.find(v => v.size === selectedSize && v.color === selectedColor)
   const unavailable = product.inStock === false || (isBra && !chosenVariant)
-  const maxQuantity = chosenVariant?.stockQuantity == null ? Infinity : Number(chosenVariant.stockQuantity)
+  const remaining = isBra ? chosenVariant?.stockQuantity : product.stockQuantity
+  const maxQuantity = remaining == null ? Infinity : Number(remaining)
   const handleAddToCart = () => {
     if (unavailable || quantity > maxQuantity) return
-    const image = getBraViews(product, selectedColor)[0]?.url || product.image
+    const image = isBra
+      ? (!referenceOnly && getBraViews(product, selectedColor)[0]?.url) || '/images/photo-pending.svg'
+      : product.image
     cartStore.addItem({ ...product, image }, quantity, selectedSize, selectedColor)
   }
 
-  const sizes = isBra ? [...new Set(braVariants.map(v => v.size))] : product.size
+  const sizes = isBra ? [...new Set(braVariants
+    .filter(v => !selectedColor || normalizeBraColor(v.color) === normalizeBraColor(selectedColor))
+    .map(v => v.size))].sort(compareSizes) : product.size
     ? [product.size]
     : ['panties', 'shapewear'].includes(categorySlug) ? ['S', 'M', 'L', 'XL', 'XXL'] : []
-  const colors = isBra
-    ? [...new Set(braVariants.filter(v => v.size === selectedSize).map(v => v.color).filter(Boolean))]
-    : product.color ? [product.color] : []
-  const selectSize = size => {
-    setSelectedSize(size)
-    if (!isBra) return
-    const choices = braVariants.filter(v => v.size === size)
-    if (!choices.some(v => v.color === selectedColor)) setSelectedColor(choices[0]?.color || '')
+  const colors = isBra ? [...new Map(braVariants.filter(v => v.color)
+    .map(v => [normalizeBraColor(v.color), v.color])).values()] : product.color ? [product.color] : []
+  const referenceOnly = isBra && colors.length > 1 && !coverColor(product) && !!selectedColor &&
+    !product.galleryViews?.some(photo => normalizeBraColor(photo.color) === normalizeBraColor(selectedColor))
+  const selectVariant = choice => {
+    const next = changeBraVariant(braVariants, chosenVariant, choice)
+    if (!next) return
+    const params = new URLSearchParams(filters)
+    params.set('size', next.size)
+    if (next.color) params.set('color', next.color)
+    else params.delete('color')
+    setSelectionNotice(choice.color && selectedSize && next.size !== selectedSize
+      ? 'Size changed to ' + next.size + ' for ' + next.color + '.'
+      : choice.size && selectedColor && next.color !== selectedColor
+        ? 'Color changed to ' + next.color + ' for size ' + next.size + '.' : '')
     setQuantity(1)
+    setFilters(params, { replace: true, preventScrollReset: true })
   }
 
   return (
@@ -159,20 +188,40 @@ function Product() {
       </div>
 
       {/* Product Detail */}
-      <section style={{ padding: '60px 0', background: 'var(--white)' }}>
+      <section style={{ padding: showGallery ? '16px 0 60px' : '60px 0', background: 'var(--white)' }}>
         <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: '60px', alignItems: 'start' }}>
-            {/* Extra views are exclusive to the bras category. */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: showGallery ? '24px 60px' : '60px', alignItems: 'start' }}>
             <div style={{ minWidth: 0 }}>
+              {isBra && colors.length > 0 && (
+                <div className="bh-colors" role="group" aria-label="Choose a color">
+                  <p aria-live="polite">
+                    <strong>Color</strong> {selectedColor}
+                    {selectedSize && <> · Size {selectedSize}</>}
+                  </p>
+                  <div className="bh-color-options">
+                    {colors.map(color => (
+                      <button key={color} type="button"
+                        aria-pressed={normalizeBraColor(selectedColor) === normalizeBraColor(color)}
+                        onClick={() => selectVariant({ color })}>
+                        {Object.hasOwn(swatches, normalizeBraColor(color)) &&
+                          <span aria-hidden="true" className="bh-swatch" style={{ backgroundColor: swatches[normalizeBraColor(color)] }} />}
+                        {color}
+                      </button>
+                    ))}
+                  </div>
+                  {selectionNotice && <p role="status">{selectionNotice}</p>}
+                </div>
+              )}
               <div style={{ position: 'relative' }}>
-                {isBra ? <BraGallery product={product} color={selectedColor} key={product.id + ':' + selectedColor} /> : (
+                {showGallery ? <ProductGallery product={product} color={isBra ? selectedColor : ''}
+                  referenceOnly={referenceOnly} key={product.id + ':' + selectedColor} /> : (
                   <ProductImage product={product} alt={product.name}
                     style={{ width: '100%', height: 'min(500px, 65vh)', objectFit: 'contain', borderRadius: '10px', background: 'var(--light-cream)' }} />
                 )}
                 {/* Stock badge */}
                 {unavailable && (
                   <div style={{ position: 'absolute', top: '15px', left: '15px', background: '#dc3545', color: '#fff', padding: '6px 14px', borderRadius: '4px', fontSize: '12px', fontWeight: '600' }}>
-                    Out of Stock
+                    {isBra && braVariants.length ? 'Select an available size and color' : 'Out of Stock'}
                   </div>
                 )}
                 {product.badge && (
@@ -195,8 +244,10 @@ function Product() {
               </h1>
               <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', marginBottom: '20px' }}>
                 {product.ref}
-                {product.stockQuantity > 0 && product.stockQuantity <= 5 && (
-                  <span style={{ marginLeft: '15px', color: '#e67e22', fontWeight: '600' }}>Only {product.stockQuantity} left!</span>
+                {!unavailable && remaining > 0 && remaining <= 5 && (
+                  <span aria-live="polite" style={{ marginLeft: '15px', color: '#945116', fontWeight: '600' }}>
+                    {remaining} in stock{isBra ? ' · ' + selectedColor + ' ' + selectedSize : ''}
+                  </span>
                 )}
               </p>
               {/* Price with sale/discount display */}
@@ -219,22 +270,25 @@ function Product() {
                   </span>
                 )}
               </div>
-              <p style={{ fontSize: '14px', color: 'var(--charcoal)', lineHeight: '1.8', marginBottom: '30px' }}>
-                {product.description || `Premium Colombian ${product.categoryName?.toLowerCase() || 'product'} with excellent quality and comfort. Authentic ${typeof product.brand === 'object' ? product.brand.name : product.brand || 'brand'} product delivered locally in Curacao.`}
-              </p>
+              {product.description && (
+                <p style={{ fontSize: '14px', color: 'var(--charcoal)', lineHeight: '1.8', marginBottom: '30px' }}>
+                  {product.description}
+                </p>
+              )}
 
               {/* Size Selection */}
               {sizes.length > 0 && (
                 <div style={{ marginBottom: '25px' }}>
                   <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '10px' }}>
-                    Size
+                    {isBra && selectedColor ? 'Available sizes in ' + selectedColor : 'Size'}
                   </label>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     {sizes.map((size) => (
                       <button
+                        type="button"
                         key={size}
                         aria-pressed={selectedSize === size}
-                        onClick={() => selectSize(size)}
+                        onClick={() => isBra ? selectVariant({ size }) : setOtherSize(size)}
                         style={{
                           padding: '10px 18px',
                           border: selectedSize === size ? '2px solid var(--dark)' : '1px solid var(--border)',
@@ -250,11 +304,18 @@ function Product() {
                       </button>
                     ))}
                   </div>
+                  {isBra && <details className="bh-size-help">
+                    <summary>How to read your size</summary>
+                    <p>{sizes.every(size => !/^\d{2}/.test(size))
+                      ? 'This style uses letter sizes. Check the letter on the fit label of the same style. XL means extra large and may fit several band and cup combinations.'
+                      : 'In a size like 38C, 38 is the band size and C is the cup. Check both on the label of a bra that fits you well.'}</p>
+                    <p>Choose a color first to see the sizes in stock. Need help? Ask us on WhatsApp with the reference above.</p>
+                  </details>}
                 </div>
               )}
 
               {/* Color Selection */}
-              {colors.length > 0 && (
+              {!isBra && colors.length > 0 && (
                 <div style={{ marginBottom: '25px' }}>
                   <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '10px' }}>
                     Color
@@ -264,7 +325,7 @@ function Product() {
                       <button
                         key={color}
                         aria-pressed={selectedColor === color}
-                        onClick={() => { setSelectedColor(color); setQuantity(1) }}
+                        onClick={() => { setOtherColor(color); setQuantity(1) }}
                         style={{
                           padding: '10px 18px',
                           border: selectedColor === color ? '2px solid var(--dark)' : '1px solid var(--border)',

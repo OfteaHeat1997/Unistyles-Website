@@ -120,7 +120,9 @@ export function useProduct(idOrSlug) {
       return fetchProduct(idOrSlug);
     },
     enabled: !!idOrSlug,
-    staleTime: 5 * 60 * 1000
+    // Product photos and variant stock can change while the visitor browses the catalog.
+    staleTime: 0,
+    gcTime: 0
   });
 }
 

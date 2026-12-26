@@ -14,9 +14,11 @@
   min-width: 0;
 }
 
-.bra-catalog .bra-filters select {
+.bra-catalog .bra-filters select,
+.bra-catalog .bra-filters input[type="search"] {
   display: block;
   width: 100%;
+  min-width: 0;
   margin-top: 6px;
   min-height: 44px;
   padding: 8px;
@@ -26,6 +28,28 @@
   color: var(--dark);
   background: var(--white);
   text-overflow: ellipsis;
+}
+
+.bra-catalog .bra-filters :is(select, input):focus-visible,
+.bra-catalog .sidebar summary:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.bra-catalog .sidebar:has(details[open]) {
+  position: static;
+}
+
+.bra-catalog .bra-sizing-help p,
+.bra-catalog .bra-reference-note {
+  margin-bottom: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.bra-catalog .bra-sizing-help strong {
+  color: var(--teal);
 }
 
 .bra-catalog .sidebar summary {
@@ -47,6 +71,7 @@
   min-height: 40px;
   font-size: 14px;
   text-decoration: underline;
+  color: var(--teal);
 }
 
 .bra-catalog .bra-card-sizes {
@@ -85,6 +110,27 @@
   .bra-catalog .view-sort-controls {
     flex-wrap: wrap;
     gap: 10px;
+  }
+}
+
+@media (min-width: 700px) and (max-width: 1024px) {
+  .bra-catalog .bra-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 390px) {
+  .bra-catalog .sidebar {
+    padding-inline: 8px;
+  }
+
+  .bra-catalog .bra-filters {
+    gap: 8px;
+  }
+
+  .bra-catalog .bra-filters select,
+  .bra-catalog .bra-filters input[type="search"] {
+    padding-inline: 4px;
   }
 }
 

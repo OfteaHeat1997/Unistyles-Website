@@ -31,7 +31,7 @@ function getSPFLevel(product) {
   if (product.spfLevel) return product.spfLevel
   const name = (product.name || '').toLowerCase()
   const badge = (product.badge || '').toLowerCase()
-  if (name.includes('spf 100') || name.includes('fps 100') || badge.includes('spf 100')) return 'spf100'
+  if (/\b(?:(?:spf|fps)\s*100|100\s*(?:spf|fps))\b/.test(name) || badge.includes('spf 100')) return 'spf100'
   if (name.includes('spf 50+') || name.includes('50+') || name.includes('fps 50+')) return 'spf50plus'
   return 'spf50'
 }
@@ -580,12 +580,14 @@ function Sunscreen() {
                           </svg>
                         </button>
                         <div className="sun-card-actions">
-                          <button
+                          {product.galleryViews?.length > 0 ? (
+                            <span className="sun-action-btn">View photos</span>
+                          ) : <button
                             className="sun-action-btn"
                             onClick={(e) => { e.preventDefault(); e.stopPropagation(); setQuickViewProduct(product) }}
                           >
                             Quick View
-                          </button>
+                          </button>}
                           <button
                             className="sun-action-btn primary"
                             disabled={product.inStock === false}

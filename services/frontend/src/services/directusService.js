@@ -66,6 +66,7 @@ function transformProduct(p) {
     material: p.material,
     badge: p.badge,
     inStock: p.in_stock,
+    stockQuantity: p.stock_quantity == null ? undefined : Number(p.stock_quantity),
     featured: p.featured,
     gender: p.gender,
     fragranceFamily: p.fragrance_family,
@@ -91,7 +92,7 @@ function transformProduct(p) {
       ? { id: p.category_id.id, name: p.category_id.name, slug: p.category_id.slug }
       : null,
     brand: p.brand_id && typeof p.brand_id === 'object'
-      ? { id: p.brand_id.id, name: p.brand_id.name, slug: p.brand_id.slug }
+      ? { id: p.brand_id.id, name: p.brand_id.name === 'Yambal' ? 'Yanbal' : p.brand_id.name, slug: p.brand_id.slug }
       : null,
   };
 }
@@ -151,7 +152,7 @@ export async function fetchProducts(options = {}) {
   const { category, brand, featured, limit = 25, page = 1, sort = 'sortOrder:asc' } = options;
 
   const params = {
-    fields: category === 'bras' ? PRODUCT_LIST_FIELDS + ',gallery' : PRODUCT_LIST_FIELDS,
+    fields: ['bras', 'bloqueador'].includes(category) ? PRODUCT_LIST_FIELDS + ',gallery' : PRODUCT_LIST_FIELDS,
     limit,
     page,
     sort: [translateSort(sort), 'id'].filter(Boolean).join(','),
@@ -188,33 +189,30 @@ export async function fetchProducts(options = {}) {
 export async function fetchProduct(idOrSlug) {
   const isNumeric = /^\d+$/.test(String(idOrSlug));
 
-  try {
-    if (isNumeric) {
-      const res = await fetch(buildUrl(`/products/${idOrSlug}`, { fields: PRODUCT_FIELDS }));
-      if (!res.ok) throw new Error(`Failed to fetch product: ${res.status}`);
-      const data = await parseJsonResponse(res);
-      return transformProduct(data.data);
-    }
-
-    // Try by legacy_id first, then by slug.
-    for (const filterField of ['legacy_id', 'slug']) {
-      const params = {
-        fields: PRODUCT_FIELDS,
-        [`filter[${filterField}][_eq]`]: idOrSlug,
-        limit: 1,
-      };
-      const res = await fetch(buildUrl('/products', params));
-      if (!res.ok) continue;
-      const data = await parseJsonResponse(res);
-      if (data.data && data.data.length > 0) {
-        return transformProduct(data.data[0]);
-      }
-    }
-    return null;
-  } catch (e) {
-    console.warn('Product fetch failed:', e.message);
-    return null;
+  // A transient CMS or network error must reach React Query for retry, not become a cached 404.
+  if (isNumeric) {
+    const url = buildUrl(`/products/${idOrSlug}`, { fields: PRODUCT_FIELDS });
+    const res = await fetch(url, { cache: 'no-store' });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Failed to fetch product: ${res.status}`);
+    const { data } = await parseJsonResponse(res);
+    if (!data?.id) throw new Error('Invalid product response');
+    return transformProduct(data);
   }
+
+  for (const filterField of ['legacy_id', 'slug']) {
+    const params = {
+      fields: PRODUCT_FIELDS,
+      [`filter[${filterField}][_eq]`]: idOrSlug,
+      limit: 1,
+    };
+    const res = await fetch(buildUrl('/products', params), { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Failed to fetch product: ${res.status}`);
+    const { data } = await parseJsonResponse(res);
+    if (!Array.isArray(data)) throw new Error('Invalid product response');
+    if (data.length) return transformProduct(data[0]);
+  }
+  return null;
 }
 
 export async function fetchCategories(options = {}) {
