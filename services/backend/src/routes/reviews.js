@@ -10,11 +10,23 @@ const { authenticate, optionalAuth } = require('../middleware/auth');
 const db = require('../utils/db');
 const { DEFAULT_PAGE, DEFAULT_LIMIT } = require('../constants');
 
+// The legacy schema uses UUID product keys. Do not mix it with Directus integer IDs.
+// Check the deployed type before reading or writing a review. No schema changes here.
+const checkProductKey = asyncHandler(async (req, res, next) => {
+    const { rows } = await db.query(
+        "SELECT atttypid::regtype::text AS type FROM pg_attribute WHERE attrelid = to_regclass('reviews') AND attname = 'product_id' AND NOT attisdropped"
+    );
+    if (!['integer', 'bigint', 'smallint'].includes(rows[0]?.type)) {
+        return res.status(503).json({ error: 'Product reviews are temporarily unavailable.' });
+    }
+    next();
+});
+
 // ===========================================
 // GET /api/reviews/product/:productId
 // Get reviews for a product (public)
 // ===========================================
-router.get('/product/:productId',
+router.get('/product/:productId', checkProductKey,
     [
         param('productId').isInt().withMessage('Valid product ID required'),
         query('page').optional().isInt({ min: 1 }).toInt(),
@@ -95,7 +107,7 @@ router.get('/product/:productId',
 // Submit a review (authenticated)
 // ===========================================
 router.post('/',
-    authenticate,
+    authenticate, checkProductKey,
     [
         body('productId').isInt().withMessage('Product ID required'),
         body('rating').isInt({ min: 1, max: 5 }).withMessage('Rating must be 1-5'),

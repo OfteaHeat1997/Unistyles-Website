@@ -1,4 +1,4 @@
-import { BUSINESS } from '../config'
+import { BUSINESS } from '../config.js'
 
 const WA_NUMBER = BUSINESS.whatsapp
 
@@ -10,27 +10,36 @@ export function getGeneralInquiryUrl() {
   return buildUrl('Bon dia! Mi ta interesá pa sa mas di boso produktonan.')
 }
 
-export function getProductInquiryUrl({ name, ref, size, color }) {
-  let msg = `Bon dia! Mi ta interesá den e produkto ${name} (REF: ${ref})`
-  if (size) msg += ` - Tamaño: ${size}`
-  if (color) msg += ` - Koló: ${color}`
-  return buildUrl(msg)
+function productLabel({ name, productName, ref, sku, productSku, size, color }) {
+  const reference = String(ref || productSku || sku || '').replace(/^REF(?:ERENCE)?[ .:#-]*/i, '')
+  return [
+    name || productName,
+    reference && 'REF: ' + reference,
+    size && 'Tamaño: ' + size,
+    color && 'Koló: ' + color
+  ].filter(Boolean).join(' · ')
+}
+
+export function getProductInquiryUrl(item) {
+  return buildUrl('Bon dia! Mi ta interesá den e produkto ' + productLabel(item) + ' x' + (item.quantity || 1))
 }
 
 export function getCartOrderUrl(items, total) {
-  const itemsList = items.map(item => `- ${item.name} (x${item.quantity})`).join('\n')
-  return buildUrl(`Bon dia! Mi lo ke ordená:\n${itemsList}\n\nTotal: XCG ${total.toFixed(2)}`)
+  const itemsList = items.map(item => '- ' + productLabel(item) + ' x' + item.quantity).join('\n')
+  return buildUrl(`Bon dia! Mi lo ke ordená:\n${itemsList}\n\nSubtotal: XCG ${total.toFixed(2)}`)
 }
 
-export function getCheckoutOrderUrl({ orderNumber, customer, address, items, subtotal, deliveryFee, total }) {
-  const itemsList = items.map(item => `- ${item.name} x${item.quantity} = XCG ${(item.price * item.quantity).toFixed(2)}`).join('\n')
+export function getCheckoutOrderUrl({ orderNumber, customer, address, items, subtotal, deliveryFee, discount, total, paymentMethod }) {
+  const itemsList = items.map(item => `- ${productLabel(item)} x${item.quantity} = XCG ${(item.price * item.quantity).toFixed(2)}`).join('\n')
   return buildUrl(
     `Order Nobo ${orderNumber}\n\n` +
+    (paymentMethod === 'bank_transfer' ? 'Por fabor, manda mi e datonan di banko pa hasi e transferensia.\n\n' : '') +
     `Kliente: ${customer}\n` +
     `Adres: ${address}\n\n` +
     `Produktonan:\n${itemsList}\n\n` +
     `Subtotal: XCG ${subtotal.toFixed(2)}\n` +
     `Entrega: XCG ${deliveryFee.toFixed(2)}\n` +
+    (discount ? `Deskuento: -XCG ${discount.toFixed(2)}\n` : '') +
     `Total: XCG ${total.toFixed(2)}`
   )
 }

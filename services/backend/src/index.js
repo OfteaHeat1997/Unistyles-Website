@@ -127,7 +127,7 @@ const reviewLimiter = rateLimit({
     max: 10, // 10 reviews per hour
     message: { error: 'Too many reviews submitted, please try again later.' },
 });
-app.use('/api/reviews', reviewLimiter);
+app.use('/api/reviews', (req, res, next) => req.method === 'POST' ? reviewLimiter(req, res, next) : next());
 
 // ===========================================
 // GENERAL MIDDLEWARE

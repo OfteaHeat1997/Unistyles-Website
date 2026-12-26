@@ -8,6 +8,8 @@ const { body, param, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { authenticate, adminOnly } = require('../middleware/auth');
 const db = require('../utils/db');
+const { discountCents } = require('../utils/orderTotals');
+const { cents } = require('../utils/orderInventory');
 
 // ===========================================
 // POST /api/coupons/validate
@@ -107,21 +109,13 @@ router.post('/apply',
             });
         }
 
-        // Calculate discount
-        let discount = 0;
-        if (coupon.discount_type === 'percentage') {
-            discount = subtotal * (parseFloat(coupon.discount_value) / 100);
-            // Cap percentage discount if max_discount is set
-            if (coupon.max_discount && discount > parseFloat(coupon.max_discount)) {
-                discount = parseFloat(coupon.max_discount);
-            }
-        } else {
-            // Fixed amount
-            discount = parseFloat(coupon.discount_value);
+        let discount;
+        try {
+            discount = discountCents(coupon, cents(subtotal)) / 100;
+        } catch (error) {
+            if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+            throw error;
         }
-
-        // Discount cannot exceed subtotal
-        discount = Math.min(discount, subtotal);
 
         res.json({
             valid: true,

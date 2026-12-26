@@ -1,256 +1,124 @@
-/**
- * Authentication Context for Unistyles Curacao
- *
- * Provides user authentication state and methods throughout the app.
- */
-
-import { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { cartStore } from '../stores/cartStore'
+import { clearSession, getToken, getRefreshToken, saveSession, sessionStorageForUser } from '../utils/session'
 
 const AuthContext = createContext(null)
+
+async function send(path, { method = 'POST', body, token } = {}) {
+  const response = await fetch('/api/' + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token && {Authorization: 'Bearer ' + token}) },
+    body: body && JSON.stringify(body)
+  })
+  const data = await response.json().catch(() => null)
+  if (!data || !response.ok) {
+    throw Object.assign(new Error(data?.error || data?.errors?.[0]?.msg || 'The account service is unavailable. Try again.'), {
+      status: response.status, needsVerification: data?.needsVerification === true
+    })
+  }
+  return data
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-
-  // Initialize auth state from localStorage
-  useEffect(() => {
-    const initAuth = async () => {
-      try {
-        const token = localStorage.getItem('token')
-        const savedUser = localStorage.getItem('user')
-
-        if (token && savedUser) {
-          // Validate token with backend
-          const response = await fetch('/api/auth/me', {
-            headers: {
-              'Authorization': `Bearer ${token}`
-            }
-          })
-
-          if (response.ok) {
-            const data = await response.json()
-            setUser(data.user)
-            // Update stored user data
-            localStorage.setItem('user', JSON.stringify(data.user))
-          } else {
-            // Token invalid, clear storage
-            localStorage.removeItem('token')
-            localStorage.removeItem('user')
-            setUser(null)
-          }
-        }
-      } catch (err) {
-        console.error('Auth initialization failed:', err)
-        // On error, try to use cached user data
-        const savedUser = localStorage.getItem('user')
-        if (savedUser) {
-          try {
-            setUser(JSON.parse(savedUser))
-          } catch {
-            localStorage.removeItem('user')
-          }
-        }
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    initAuth()
-  }, [])
-
-  // Login function
-  const login = useCallback(async (email, password) => {
-    setError(null)
-
-    try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      })
-
-      // Check for JSON response
-      const contentType = response.headers.get('content-type')
-      if (!contentType || !contentType.includes('application/json')) {
-        throw new Error(`Server error: ${response.status} ${response.statusText}`)
-      }
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Login failed')
-      }
-
-      // Store token and user
-      localStorage.setItem('token', data.token)
-      localStorage.setItem('user', JSON.stringify(data.user))
-      setUser(data.user)
-
-      // Merge guest cart with user cart
-      await cartStore.mergeGuestCart()
-
-      return { success: true, user: data.user }
-    } catch (err) {
-      setError(err.message)
-      return { success: false, error: err.message }
-    }
-  }, [])
-
-  // Register function
-  const register = useCallback(async (userData) => {
-    setError(null)
-
-    try {
-      const response = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(userData)
-      })
-
-      // Check for JSON response
-      const contentType = response.headers.get('content-type')
-      if (!contentType || !contentType.includes('application/json')) {
-        throw new Error(`Server error: ${response.status} ${response.statusText}`)
-      }
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || data.errors?.[0]?.msg || 'Registration failed')
-      }
-
-      // Store token and user
-      localStorage.setItem('token', data.token)
-      localStorage.setItem('user', JSON.stringify(data.user))
-      setUser(data.user)
-
-      // Merge guest cart with user cart
-      await cartStore.mergeGuestCart()
-
-      return { success: true, user: data.user }
-    } catch (err) {
-      setError(err.message)
-      return { success: false, error: err.message }
-    }
-  }, [])
-
-  // Logout function
-  const logout = useCallback(async () => {
-    try {
-      const token = localStorage.getItem('token')
-      if (token) {
-        // Call backend logout (optional, mainly for token blacklisting)
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        }).catch(() => {}) // Ignore errors
-      }
-    } finally {
-      // Clear local storage
-      localStorage.removeItem('token')
-      localStorage.removeItem('user')
-      setUser(null)
-      setError(null)
-
-      // Sync cart (will use guest cart now)
-      await cartStore.syncWithBackend()
-    }
-  }, [])
-
-  // Update user profile
-  const updateProfile = useCallback(async (updates) => {
-    setError(null)
-
-    try {
-      const token = localStorage.getItem('token')
-      const response = await fetch('/api/users/profile', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(updates)
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Profile update failed')
-      }
-
-      // Update stored user data
-      const updatedUser = { ...user, ...data.user }
-      localStorage.setItem('user', JSON.stringify(updatedUser))
-      setUser(updatedUser)
-
-      return { success: true, user: updatedUser }
-    } catch (err) {
-      setError(err.message)
-      return { success: false, error: err.message }
-    }
-  }, [user])
-
-  // Refresh token
-  const refreshToken = useCallback(async () => {
-    try {
-      const token = localStorage.getItem('token')
-      if (!token) return false
-
-      const response = await fetch('/api/auth/refresh', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        localStorage.setItem('token', data.token)
-        return true
-      }
-
-      return false
-    } catch {
-      return false
-    }
-  }, [])
-
-  // Clear error - memoized to prevent unnecessary re-renders
+  const [token, setToken] = useState(getToken)
+  const activeRenewal = useRef(null)
   const clearError = useCallback(() => setError(null), [])
+  const forget = useCallback(() => {
+    clearSession()
+    setToken(null)
+    setUser(null)
+    cartStore.resetSession()
+  }, [])
+  const refreshToken = useCallback(() => {
+    if (activeRenewal.current) return activeRenewal.current
+    const refresh = getRefreshToken()
+    if (!refresh) return Promise.resolve(false)
+    activeRenewal.current = send('auth/refresh', { body: { refreshToken: refresh } })
+      .then(data => {
+        if (getRefreshToken() !== refresh || !data.token || !data.refreshToken) return false
+        const storage = sessionStorageForUser()
+        storage.setItem('token', data.token)
+        storage.setItem('refreshToken', data.refreshToken)
+        setToken(data.token)
+        return true
+      })
+      .catch(e => { if (e.status === 401 && getRefreshToken() === refresh) forget(); return false })
+      .finally(() => { activeRenewal.current = null })
+    return activeRenewal.current
+  }, [forget])
 
-  const value = {
-    user,
-    loading,
-    error,
-    isAuthenticated: !!user,
-    isAdmin: user?.role === 'admin',
-    token: localStorage.getItem('token'),
-    login,
-    logout,
-    register,
-    updateProfile,
-    refreshToken,
-    clearError
+  useEffect(() => {
+    let current = true
+    async function init() {
+      const initial = getToken()
+      if (!initial) return
+      try {
+        const data = await send('auth/me', { method: 'GET', token: initial })
+        if (!data.user?.id) throw new Error('Unable to verify your account.')
+        if (current && getToken() === initial) setUser(data.user)
+      } catch (e) {
+        if (!current || getToken() !== initial) return
+        if (e.status === 401 && getRefreshToken()) {
+          if (await refreshToken()) cartStore.syncWithBackend()
+        } else if ([401,403,404].includes(e.status)) forget()
+        else setError('Unable to verify your session. Please try again.')
+      }
+    }
+    init().finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [token, forget, refreshToken])
+
+  const login = async (email, password, remember = false) => {
+    clearError()
+    try {
+      const data = await send('auth/login', { body: { email, password } })
+      saveSession(data, remember)
+      setToken(data.token)
+      setUser(data.user)
+      await cartStore.mergeGuestCart()
+      return { success: true, user: data.user }
+    } catch (e) {
+      setError(e.message)
+      return { success: false, error: e.message, needsVerification: e.needsVerification }
+    }
   }
-
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  )
+  const register = async body => {
+    clearError()
+    try {
+      await send('auth/register', { body })
+      return { success: true, needsVerification: true }
+    } catch (e) { setError(e.message); return { success: false, error: e.message } }
+  }
+  const logout = async () => {
+    const current = getToken()
+    const refresh = getRefreshToken()
+    forget()
+    clearError()
+    if (!current) return true
+    try {
+      await send('auth/logout', { token: current, body: { refreshToken: refresh } })
+      return true
+    } catch { setError('Signed out here. Remote sign-out could not be confirmed.'); return false }
+  }
+  const updateProfile = async body => {
+    try {
+      const data = await send('users/profile', { method: 'PUT', body, token: getToken() })
+      const updated = { ...user, ...data.user }
+      setUser(updated)
+      sessionStorageForUser().setItem('user', JSON.stringify(updated))
+      return { success: true, user: updated }
+    } catch (e) { return { success: false, error: e.message } }
+  }
+  const value = { user, loading, token, error, isAuthenticated: !!user, isAdmin: user?.role === 'admin',
+    login, register, logout, updateProfile, clearError, refreshToken }
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
-
-// Custom hook to use auth context
 export function useAuth() {
-  const context = useContext(AuthContext)
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider')
-  }
-  return context
+  const value = useContext(AuthContext)
+  if (!value) throw new Error('AuthProvider is required')
+  return value
 }
-
 export default AuthContext

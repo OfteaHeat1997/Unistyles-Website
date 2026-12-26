@@ -1,176 +1,105 @@
 import { Link } from 'react-router-dom'
-import { useMemo } from 'react'
-import { useHomepage, useCategories, useBrands } from '../hooks/useProducts'
+import { useState } from 'react'
+import { useHomepage, useCategories, useBrands, useAvailableSelection } from '../hooks/useProducts'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 import HeroSlider from '../components/HeroSlider'
 import NewReleasesCarousel from '../components/NewReleasesCarousel'
 import ProductImage from '../components/ProductImage'
 
-// Category tile configuration - CORRECT product images for each category
-const categoryConfig = {
-  shapewear: { image: '/images/LEONISA_HIGH_WAIST_SHAPER_BEIGE.jpg', label: 'Shapewear' },
-  bras: { image: '/images/cat-bras.jpg', label: 'Bras' },
-  panties: { image: '/images/cat-panties.jpg', label: 'Panties' },
-  perfume: { image: '/images/cat-perfume.jpg', label: 'Perfumes' },
-  cremas: { image: '/images/cat-skincare.jpg', label: 'Creams' },
-  bloqueador: { image: '/images/Total Block 140g.png', label: 'Sunscreen' },
-  desodorantes: { image: '/images/cat-desodorantes.jpg', label: 'Personal Care' },
-  'limpieza-facial': { image: '/images/Agua Micelar 2 en 1 lbel.jpg', label: 'Facial Care' },
-  accesorios: { image: '/images/cat-accesorios.jpg', label: 'Accessories' }
+import { storeCategories, storeBrands } from '../components/storeNavigation'
+import './StoreHome.css'
+
+function availableProducts(products) {
+  const valid = new Map()
+  for (const product of products || []) {
+    if (!product?.id || !product.name || !(Number(product.price) > 0) || !Number.isFinite(Number(product.price))) continue
+    if (product.inStock === false || product.stockQuantity === 0 || !product.image || product.image.endsWith('photo-pending.svg')) continue
+    valid.set(product.id, product)
+  }
+  return [...valid.values()]
 }
 
-// Brand configuration with logos and categories
-const brandConfig = {
-  'Leonisa': {
-    category: 'Lingerie & Shapewear',
-    logo: '/images/brand-leonisa.png',
-    link: '/shapewear'
-  },
-  "L'Bel": {
-    category: 'Skincare & Fragrances',
-    logo: '/images/brand-lbel.png',
-    link: '/cremas'
-  },
-  'Esika': {
-    category: 'Beauty & Fragrances',
-    logo: '/images/brand-esika.png',
-    link: '/perfume'
-  },
-  'Yanbal': {
-    category: 'Beauty & Suncare',
-    logo: '/images/brand-yanbal.png',
-    link: '/bloqueador'
-  },
-  'Cyzone': {
-    category: 'Trendy Fragrances',
-    logo: '/images/brand-cyzone.png',
-    link: '/perfume'
-  }
+function ProductSelection({ title, products, id }) {
+  const [expanded, setExpanded] = useState(false)
+  if (!products.length) return null
+  return (
+    <section className="products-section" aria-label={title}>
+      <div className="container">
+        <div className="section-header">
+          <h2>{title}</h2>
+          {products.length > 4 && (
+            <button type="button" className="view-all-link" aria-expanded={expanded} aria-controls={id}
+              onClick={() => setExpanded(!expanded)}>
+              {expanded ? 'Show less' : 'View all (' + products.length + ')'}
+            </button>
+          )}
+        </div>
+        <div id={id} className="products-grid-4">
+          {(expanded ? products : products.slice(0, 4)).map(product => (
+            <Link to={'/product/' + product.id} className="product-tile" key={product.id}>
+              <div className="product-image">
+                <ProductImage product={product} alt="" loading="lazy" />
+                {product.badge && <span className="product-badge">{product.badge}</span>}
+              </div>
+              <div className="product-details">
+                <span className="product-brand">{product.brand?.name || (typeof product.brand === 'string' && product.brand)}</span>
+                <h3 className="product-name">{product.name}</h3>
+                <p className="product-price">XCG {Number(product.price).toFixed(2)}</p>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
 }
 
 function Home() {
-  // Fetch homepage data from Strapi (with fallback to local data)
-  const { data: homepageData, isLoading } = useHomepage()
-
-  // Fetch categories and brands
-  const { data: categories } = useCategories({ showInMenu: true })
+  const { data: homepageData, isLoading, refetch, isFetching } = useHomepage()
+  const { data: categories } = useCategories()
   const { data: brands } = useBrands()
-
-  // Get products for new arrivals and bestsellers
-  const { newArrivals, bestsellers, carouselProducts } = useMemo(() => {
-    if (homepageData) {
-      // Transform products for carousel format (use newArrivals, fall back to featuredProducts)
-      const carouselSource = (homepageData.newArrivals?.length > 0 ? homepageData.newArrivals : homepageData.featuredProducts) || []
-      const carouselItems = carouselSource.slice(0, 7).map(product => ({
-        id: product.id,
-        slug: product.slug,
-        name: product.name,
-        subtitle: product.brand?.name || product.categoryName || 'Premium Collection',
-        image: product.image,
-        badge: product.badge,
-        category: (product.category?.name || product.categoryName || '').toUpperCase(),
-        link: `/product/${product.id}`
-      }))
-
-      return {
-        newArrivals: homepageData.newArrivals?.slice(0, 4) || [],
-        bestsellers: homepageData.featuredProducts?.slice(0, 4) || [],
-        carouselProducts: carouselItems
-      }
-    }
-    return { newArrivals: [], bestsellers: [], carouselProducts: [] }
-  }, [homepageData])
-
-  // Get display categories (from API or use default config)
-  const displayCategories = useMemo(() => {
-    if (categories && categories.length > 0) {
-      return categories.slice(0, 8).map(cat => {
-        const slug = cat.slug === 'colonias' ? 'perfume' : cat.slug
-        return {
-          slug,
-          name: categoryConfig[slug]?.label || cat.name,
-          image: cat.image,
-          legacyImage: categoryConfig[slug]?.image
-        }
-      })
-    }
-    // Fallback to config-based categories (first 8)
-    return Object.entries(categoryConfig).slice(0, 8).map(([slug, config]) => ({
-      slug,
-      name: config.label,
-      image: config.image
-    }))
-  }, [categories])
-
-  // Get display brands (from API or use default config)
-  const displayBrands = useMemo(() => {
-    if (brands && brands.length > 0) {
-      return brands.filter(b => b.featured !== false).slice(0, 5).map(brand => ({
-        name: brand.name,
-        category: brandConfig[brand.name]?.category || brand.description || 'Premium Products',
-        image: brand.logo,
-        legacyImage: brandConfig[brand.name]?.logo,
-        link: brandConfig[brand.name]?.link || '/'
-      }))
-    }
-    // Fallback to config-based brands
-    return Object.entries(brandConfig).map(([name, config]) => ({
-      name,
-      category: config.category,
-      image: config.logo,
-      link: config.link
-    }))
-  }, [brands])
+  const displayCategories = storeCategories(categories)
+  const displayBrands = storeBrands(brands)
+  const newArrivals = availableProducts(homepageData?.newArrivals)
+  const featured = availableProducts(homepageData?.featuredProducts)
+  const fallback = useAvailableSelection(!isLoading && !newArrivals.length && !featured.length)
+  const title = newArrivals.length ? 'New Releases' : featured.length ? 'Featured Products' : 'Available now'
+  const carouselProducts = (newArrivals.length ? newArrivals : featured.length ? featured : fallback.data || []).slice(0, 7).map(product => ({
+    ...product,
+    subtitle: product.brand?.name || (typeof product.brand === 'string' ? product.brand : product.categoryName),
+    category: product.category?.name || product.categoryName || '',
+    link: '/product/' + product.id
+  }))
 
   return (
     <div className="home-page">
-      {/* Full-Screen Hero Slider with Ken Burns Effect */}
       <HeroSlider />
+      <NewReleasesCarousel products={carouselProducts} title={title} />
+      {(isLoading || fallback.isLoading) && <p className="store-home-status" role="status">Loading collections…</p>}
+      {!isLoading && !fallback.isLoading && !carouselProducts.length && (
+        <p className="store-home-status" role="status">
+          Browse by category or{' '}
+          <button type="button" onClick={() => { refetch(); fallback.refetch() }} disabled={isFetching || fallback.isFetching}>{isFetching || fallback.isFetching ? 'Checking…' : 'try again'}</button>.
+        </p>
+      )}
 
-      {/* New Releases Carousel */}
-      <NewReleasesCarousel products={carouselProducts} />
+      {displayCategories.length > 0 && (
+        <section className="shop-by-category">
+          <div className="container">
+            <h2 className="shop-category-title">Shop by Category</h2>
+            <div className="shop-category-grid">
+              {displayCategories.map(category => (
+                <Link to={category.link} className="shop-category-card" key={category.slug}>
+                  <ProductImage product={category} artworkFallback={category.legacyImage} alt="" loading="lazy" />
+                  <span className="shop-category-name">{category.name}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
-      {/* Categories Grid - Clean 4-Column Layout */}
-      <section className="shop-by-category">
-        <div className="container">
-          <h2 className="shop-category-title">Shop by Category</h2>
-          <div className="shop-category-grid">
-            {displayCategories.map((category) => (
-              <Link to={`/${category.slug}`} className="shop-category-card" key={category.slug}>
-                <ProductImage product={category} artworkFallback={category.legacyImage} alt={category.name} loading="lazy" />
-                <span className="shop-category-name">{category.name}</span>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* New Releases - Product Grid */}
-      <section className="products-section">
-        <div className="container">
-          <div className="section-header">
-            <h2>New Releases</h2>
-            <Link to="/bras" className="view-all-link">View All</Link>
-          </div>
-          <div className="products-grid-4">
-            {newArrivals.map((product) => (
-              <Link to={`/product/${product.id}`} className="product-tile" key={product.id}>
-                <div className="product-image">
-                  <ProductImage product={product} alt={product.name} />
-                  {product.badge && (
-                    <span className="product-badge">{product.badge}</span>
-                  )}
-                </div>
-                <div className="product-details">
-                  {product.brand && <span className="product-brand">{typeof product.brand === 'object' ? product.brand.name : product.brand}</span>}
-                  <h3 className="product-name">{product.name}</h3>
-                  <p className="product-price">XCG {product.price}</p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
+      <ProductSelection title="New Releases" products={newArrivals} id="new-releases" />
 
       {/* Featured Banner */}
       <section className="featured-banner">
@@ -178,41 +107,16 @@ function Home() {
           <div className="banner-text">
             <span className="banner-label">Featured Brand</span>
             <h2>LEONISA</h2>
-            <p>Colombia's #1 lingerie brand since 1956. Premium quality shapewear and lingerie designed for the modern woman.</p>
-            <Link to="/shapewear" className="btn-primary">Shop Leonisa</Link>
+            <p>Explore Leonisa bras, lingerie and shapewear. Choose a style to see available sizes and colours.</p>
+            <Link to="/brand/leonisa" className="btn-primary">Shop Leonisa</Link>
           </div>
           <div className="banner-image">
-            <img src="/images/LEONISA_HD_03.jpg" alt="Leonisa Shapewear" />
+            <img src="/images/LEONISA_HD_03.jpg" alt="Leonisa collection" loading="lazy" />
           </div>
         </div>
       </section>
 
-      {/* Bestsellers - Product Grid */}
-      <section className="products-section">
-        <div className="container">
-          <div className="section-header">
-            <h2>Bestsellers</h2>
-            <Link to="/bras" className="view-all-link">View All</Link>
-          </div>
-          <div className="products-grid-4">
-            {bestsellers.map((product) => (
-              <Link to={`/product/${product.id}`} className="product-tile" key={product.id}>
-                <div className="product-image">
-                  <ProductImage product={product} alt={product.name} />
-                  {product.badge && (
-                    <span className="product-badge bestseller">{product.badge}</span>
-                  )}
-                </div>
-                <div className="product-details">
-                  {product.brand && <span className="product-brand">{typeof product.brand === 'object' ? product.brand.name : product.brand}</span>}
-                  <h3 className="product-name">{product.name}</h3>
-                  <p className="product-price">XCG {product.price}</p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
+      <ProductSelection title="Featured Products" products={featured} id="featured-products" />
 
       {/* Trust Features */}
       <section className="trust-section">
@@ -228,8 +132,8 @@ function Home() {
                 </svg>
               </div>
               <div className="trust-text">
-                <h4>Free Delivery</h4>
-                <p>On orders over XCG 80</p>
+                <h4><Link to="/shipping">Local delivery</Link></h4>
+                <p>Check fees by area</p>
               </div>
             </div>
             <div className="trust-item">
@@ -239,8 +143,8 @@ function Home() {
                 </svg>
               </div>
               <div className="trust-text">
-                <h4>100% Authentic</h4>
-                <p>Original Colombian brands</p>
+                <h4><Link to="/about">Our brands</Link></h4>
+                <p>Explore the collection</p>
               </div>
             </div>
             <div className="trust-item">
@@ -250,8 +154,8 @@ function Home() {
                 </svg>
               </div>
               <div className="trust-text">
-                <h4>WhatsApp Orders</h4>
-                <p>Personal service</p>
+                <h4><a href={getGeneralInquiryUrl()} target="_blank" rel="noopener noreferrer">WhatsApp help</a></h4>
+                <p>Ask about an item</p>
               </div>
             </div>
             <div className="trust-item">
@@ -263,8 +167,8 @@ function Home() {
                 </svg>
               </div>
               <div className="trust-text">
-                <h4>Easy Returns</h4>
-                <p>7 day return policy</p>
+                <h4><Link to="/terms">Returns</Link></h4>
+                <p>7 days for eligible items</p>
               </div>
             </div>
           </div>
@@ -272,7 +176,7 @@ function Home() {
       </section>
 
       {/* Brands Section - Logo Grid */}
-      <section className="brands-section-new">
+      {displayBrands.length > 0 && <section className="brands-section-new">
         <div className="container">
           <div className="section-header centered">
             <h2>Our Brands</h2>
@@ -288,7 +192,7 @@ function Home() {
             ))}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* WhatsApp CTA */}
       <section className="whatsapp-section">

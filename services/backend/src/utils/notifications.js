@@ -30,7 +30,7 @@ async function withRetry(fn, label, maxRetries = 3) {
 const transporter = nodemailer.createTransport({
     host: process.env.SMTP_HOST || 'smtp.gmail.com',
     port: process.env.SMTP_PORT || 587,
-    secure: false,
+    secure: Number(process.env.SMTP_PORT) === 465,
     auth: {
         user: process.env.SMTP_USER,
         pass: process.env.SMTP_PASSWORD
@@ -40,7 +40,17 @@ const transporter = nodemailer.createTransport({
 /**
  * Send order confirmation email
  */
+function lineLabel(item) {
+    return [item.productName || item.product_name, item.productSku || item.product_sku, item.size, item.color]
+        .filter(Boolean).join(' · ');
+}
+
+function escapeHtml(text) {
+    return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 async function sendOrderConfirmation(order, items) {
+    const shippingAddress = typeof order.shipping_address === 'string' ? JSON.parse(order.shipping_address) : order.shipping_address;
     const email = order.user_id ? null : order.guest_email;
 
     if (!email && !order.user_id) {
@@ -59,32 +69,33 @@ async function sendOrderConfirmation(order, items) {
     if (!toEmail) return;
 
     const itemsList = items.map(item =>
-        `- ${item.productName} (${item.size || 'N/A'}, ${item.color || 'N/A'}) x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
+        `- ${lineLabel(item)} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
     ).join('\n');
 
     const mailOptions = {
         from: process.env.EMAIL_FROM || 'Unistyles <info@unistylescuracao.com>',
         to: toEmail,
-        subject: `Order Confirmed - ${order.order_number}`,
+        subject: `Order received - ${order.order_number}`,
         text: `
 Thank you for your order!
 
 Order Number: ${order.order_number}
 Status: ${order.status}
-Payment Method: ${order.payment_method}
+Payment Method: ${order.payment_method}\nPayment status: ${order.payment_status}
 
 Items:
 ${itemsList}
 
 Subtotal: XCG ${parseFloat(order.subtotal).toFixed(2)}
 Delivery: XCG ${parseFloat(order.delivery_fee).toFixed(2)}
+Discount: XCG ${Number(order.discount || 0).toFixed(2)}
 Total: XCG ${parseFloat(order.total).toFixed(2)}
 
 Delivery Address:
-${JSON.parse(order.shipping_address).name}
-${JSON.parse(order.shipping_address).street}
-${JSON.parse(order.shipping_address).area || ''}
-${JSON.parse(order.shipping_address).city}
+${shippingAddress.name}
+${shippingAddress.street}
+${shippingAddress.area || ''}
+${shippingAddress.city}
 
 ${order.delivery_date ? `Delivery Date: ${order.delivery_date}` : ''}
 ${order.delivery_time_slot ? `Time Slot: ${order.delivery_time_slot}` : ''}
@@ -116,14 +127,16 @@ Thank you for shopping with Unistyles!
         <div class="order-box">
             <p><strong>Order Number:</strong> ${order.order_number}</p>
             <p><strong>Payment Method:</strong> ${order.payment_method}</p>
+            <p><strong>Payment status:</strong> ${order.payment_status}</p>
             <hr>
             <p><strong>Items:</strong></p>
             ${items.map(item => `
-                <p>- ${item.productName} (${item.size || 'N/A'}, ${item.color || 'N/A'}) x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}</p>
+                <p>- ${escapeHtml(lineLabel(item))} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}</p>
             `).join('')}
             <hr>
             <p>Subtotal: XCG ${parseFloat(order.subtotal).toFixed(2)}</p>
             <p>Delivery: XCG ${parseFloat(order.delivery_fee).toFixed(2)}</p>
+            <p>Discount: XCG ${Number(order.discount || 0).toFixed(2)}</p>
             <p class="total">Total: XCG ${parseFloat(order.total).toFixed(2)}</p>
         </div>
         <a href="https://wa.me/${process.env.WHATSAPP_NUMBER?.replace('+', '')}" class="whatsapp">Contact us on WhatsApp</a>
@@ -159,7 +172,7 @@ async function sendPasswordResetEmail(user, resetUrl) {
     </div>
     <div style="padding: 30px;">
         <h2>Password Reset</h2>
-        <p>Hi ${user.first_name},</p>
+        <p>Hi ${escapeHtml(user.first_name || '')},</p>
         <p>We received a request to reset your password. Click the button below to set a new password:</p>
         <p style="text-align: center; margin: 30px 0;">
             <a href="${resetUrl}" style="background: #C5A55A; color: #1A1A1A; padding: 14px 30px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;">Reset Password</a>
@@ -171,7 +184,7 @@ async function sendPasswordResetEmail(user, resetUrl) {
 
     await withRetry(
         () => transporter.sendMail(mailOptions),
-        `Password reset email to ${user.email}`
+        'Password reset email'
     );
 }
 
@@ -190,7 +203,7 @@ async function sendVerificationEmail(user, verifyUrl) {
     </div>
     <div style="padding: 30px;">
         <h2>Welcome to Unistyles!</h2>
-        <p>Hi ${user.first_name},</p>
+        <p>Hi ${escapeHtml(user.first_name || '')},</p>
         <p>Please verify your email address by clicking the button below:</p>
         <p style="text-align: center; margin: 30px 0;">
             <a href="${verifyUrl}" style="background: #C5A55A; color: #1A1A1A; padding: 14px 30px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;">Verify Email</a>
@@ -202,7 +215,7 @@ async function sendVerificationEmail(user, verifyUrl) {
 
     await withRetry(
         () => transporter.sendMail(mailOptions),
-        `Verification email to ${user.email}`
+        'Verification email'
     );
 }
 
@@ -216,7 +229,7 @@ const WHATSAPP_NUMBER = process.env.WHATSAPP_NUMBER || '+59996736285';
  */
 async function sendWhatsAppNotification(order, items) {
     const itemsList = items.map(item =>
-        `• ${item.productName} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
+        `• ${lineLabel(item)} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
     ).join('\n');
 
     const shippingAddress = typeof order.shipping_address === 'string'
@@ -254,7 +267,7 @@ ${order.delivery_date ? `\n📅 Fecha: ${order.delivery_date}` : ''}${order.deli
 
         // Send confirmation to customer using template message (higher delivery rate)
         const customerPhone = order.guest_phone || shippingAddress.phone;
-        if (customerPhone) {
+        if (customerPhone && order.status === 'confirmed') {
             // Try template first, fall back to free-form
             const templateSent = await whatsapp.sendTemplateMessage(customerPhone, 'order_confirmation', [
                 {
@@ -283,7 +296,6 @@ ${order.delivery_date ? `\n📅 Fecha: ${order.delivery_date}` : ''}${order.deli
 
     const encodedMessage = encodeURIComponent(ownerMessage);
     const whatsappLink = `https://wa.me/${WHATSAPP_NUMBER.replace('+', '')}?text=${encodedMessage}`;
-    console.log(`[WhatsApp] Quick link: ${whatsappLink}`);
 
     return { message: ownerMessage, whatsappLink };
 }

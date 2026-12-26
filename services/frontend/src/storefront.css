@@ -1,0 +1,46 @@
+.account-link {
+  max-width: 500px; padding: 32px 24px; margin: 48px auto;
+  border: 1px solid var(--border); background: white; border-radius: 12px;
+}
+.account-link :is(input,label,a) {display:block; margin: 14px 0}
+.account-link input {font:inherit; width:100%; padding:12px; border:1px solid var(--border); border-radius:5px}
+.account-link h1 {margin-bottom:20px}
+.account-link [role="alert"] {color:#9e342b}
+.cart-feedback {position:fixed; z-index:2000; inset:auto 16px 16px; max-width:480px; margin:auto; padding:14px 16px; background:#392e29; color:white; border-radius:8px; display:flex; align-items:center; gap:12px}
+.cart-feedback button {background:none; color:inherit; border:0; font-size:24px; padding:4px 10px}
+.cart-sidebar button:disabled,.garment-catalog button:disabled {opacity:.55;cursor:not-allowed!important}
+.collection-heading,.collection-help {max-width:1200px; margin:24px auto 0; padding:0 20px}
+.collection-heading {font:500 clamp(26px,4vw,36px) 'Playfair Display',serif}
+.collection-help summary {cursor:pointer;font-weight:600}
+.collection-help p {margin:8px 0;max-width:68ch}
+.collection-links {margin:26px 0;text-align:center;font-size:14px}
+.collection-links a,.collection-help a,.account-link a {text-decoration:underline;text-underline-offset:3px}
+.garment-catalog .main-content,.garment-catalog .sidebar,.garment-catalog .product-card-wrapper {min-width:0}
+.garment-catalog .product-card .product-info,.garment-catalog .product-image>a:first-child {display:block;color:inherit;text-decoration:none}
+.garment-catalog .product-image>a:first-child {height:100%;width:100%}
+.garment-catalog .product-image:focus-within .product-actions-overlay {opacity:1;transform:none;visibility:visible}
+.garment-catalog .garment-list {grid-template-columns:1fr}
+.garment-catalog .garment-list .product-card {display:grid;grid-template-columns:minmax(120px,32%) 1fr;align-items:center}
+.garment-catalog .garment-list .product-image {height:clamp(170px,24vw,280px);padding-bottom:0}
+.garment-catalog .garment-list .product-actions-overlay {flex-wrap:wrap}
+.garment-catalog .garment-list .product-actions-overlay>* {padding:8px;font-size:12px}
+.garment-catalog :is(.results-header,.view-sort-controls,.sort-dropdown) {flex-wrap:wrap;gap:12px}
+.garment-catalog .filter-option {cursor:pointer}
+.garment-catalog .view-toggle button:focus-visible,.garment-catalog a:focus-visible {outline:2px solid #6c531a;outline-offset:-2px}
+.garment-catalog .product-actions-overlay a {text-align:center;display:flex;align-items:center;justify-content:center;text-decoration:none}
+@media (max-width:850px) {
+  .profile-layout,.page-container.garment-catalog {grid-template-columns:minmax(0,1fr)!important}
+  .page-container.garment-catalog .sidebar {display:block;position:static;width:auto;max-height:none;transform:none}
+  .garment-catalog .sidebar .bra-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .garment-catalog .sidebar .bra-filters :is(input,select) {max-width:100%;width:100%}
+  .garment-catalog .products-grid:not(.garment-list) {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .garment-catalog .product-info {overflow-wrap:anywhere;padding:12px}
+  .cart-sidebar .btn-shop,.cart-sidebar .btn-whatsapp {box-sizing:border-box}
+}
+@media (max-width:480px) {
+  .garment-catalog .product-actions-overlay {flex-direction:column;gap:4px}
+  .garment-catalog .product-actions-overlay>* {font-size:11px;padding:8px 4px;line-height:1.3}
+  .garment-catalog .sort-dropdown select {width:auto;max-width:170px}
+  .garment-catalog .product-info .product-name {font-size:14px}
+  .garment-catalog .product-info .product-price {font-size:16px}
+}

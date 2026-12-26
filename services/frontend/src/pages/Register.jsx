@@ -44,8 +44,8 @@ function Register() {
       return
     }
 
-    if (formData.password.length < 8) {
-      setError('Password must be at least 8 characters')
+    if (formData.password.length < 8 || !/[A-Z]/.test(formData.password) || !/[0-9]/.test(formData.password)) {
+      setError('Use at least 8 characters, a capital letter and a number')
       return
     }
 
@@ -63,9 +63,8 @@ function Register() {
       if (!result.success) {
         setError(result.error)
       } else {
-        // Navigate to previous page or home
-        const from = location.state?.from?.pathname || '/'
-        navigate(from, { replace: true })
+        navigate('/login', { replace: true, state: { from: location.state?.from,
+          notice: 'Account created. Check your email and open the verification link before signing in.' } })
       }
     } catch (err) {
       setError(err.message || 'Registration failed')
@@ -97,7 +96,7 @@ function Register() {
                 <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>First Name *</label>
                 <input
                   type="text"
-                  name="firstName"
+                  name="firstName" aria-label="first Name"
                   value={formData.firstName}
                   onChange={handleChange}
                   required
@@ -108,7 +107,7 @@ function Register() {
                 <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Last Name *</label>
                 <input
                   type="text"
-                  name="lastName"
+                  name="lastName" aria-label="last Name"
                   value={formData.lastName}
                   onChange={handleChange}
                   required
@@ -121,7 +120,7 @@ function Register() {
               <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email *</label>
               <input
                 type="email"
-                name="email"
+                name="email" aria-label="email"
                 value={formData.email}
                 onChange={handleChange}
                 required
@@ -134,7 +133,7 @@ function Register() {
               <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Phone (WhatsApp)</label>
               <input
                 type="tel"
-                name="phone"
+                name="phone" aria-label="phone"
                 value={formData.phone}
                 onChange={handleChange}
                 style={{ width: '100%', padding: '14px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
@@ -146,12 +145,12 @@ function Register() {
               <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Password *</label>
               <input
                 type="password"
-                name="password"
+                name="password" aria-label="password"
                 value={formData.password}
                 onChange={handleChange}
                 required
                 style={{ width: '100%', padding: '14px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
-                placeholder="At least 8 characters"
+                placeholder="Use at least 8 characters, a capital letter and a number"
               />
             </div>
 
@@ -159,7 +158,7 @@ function Register() {
               <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Confirm Password *</label>
               <input
                 type="password"
-                name="confirmPassword"
+                name="confirmPassword" aria-label="confirm Password"
                 value={formData.confirmPassword}
                 onChange={handleChange}
                 required

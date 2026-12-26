@@ -1,17 +1,21 @@
 import { Link } from 'react-router-dom'
 import AnimatedLogo from './AnimatedLogo'
+import { useCategories } from '../hooks/useProducts'
+import { storeCategories } from './storeNavigation'
 import { BUSINESS } from '../config'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 
 function Footer() {
+  const { data } = useCategories()
+  const categories = storeCategories(data)
   return (
     <footer className="footer">
       <div className="footer-content">
         <div className="footer-brand">
-          <Link to="/" className="logo logo-small">
+          <Link to="/" aria-label="UniStyles home" className="logo logo-small">
             <AnimatedLogo variant="footer" />
           </Link>
-          <p>Your destination for premium Colombian fashion and beauty in Curacao.</p>
+          <p>Lingerie, beauty and accessories in Curaçao.</p>
           <div className="footer-social">
             <a href={BUSINESS.social.facebook} target="_blank" rel="noopener noreferrer" aria-label="Facebook"><i className="fab fa-facebook-f"></i></a>
             <a href={BUSINESS.social.instagram} target="_blank" rel="noopener noreferrer" aria-label="Instagram"><i className="fab fa-instagram"></i></a>
@@ -20,18 +24,14 @@ function Footer() {
           </div>
         </div>
         <div className="footer-links">
-          <h4>Lingerie</h4>
-          <ul>
-            <li><Link to="/bras">Bras</Link></li>
-            <li><Link to="/panties">Panties</Link></li>
-            <li><Link to="/shapewear">Shapewear</Link></li>
-          </ul>
-          <h4 style={{marginTop: '20px'}}>Beauty</h4>
-          <ul>
-            <li><Link to="/perfume">Perfumes</Link></li>
-            <li><Link to="/cremas">Skincare</Link></li>
-            <li><Link to="/accesorios">Accessories</Link></li>
-          </ul>
+          {['Lingerie', 'Beauty', 'Accessories'].map(group => {
+            const items = categories.filter(c => c.group === group)
+            if (!items.length) return null
+            return <div key={group} style={{ marginBottom: 20 }}>
+              <h4>{group}</h4>
+              <ul>{items.map(c => <li key={c.slug}><Link to={c.link}>{c.name}</Link></li>)}</ul>
+            </div>
+          })}
         </div>
         <div className="footer-links">
           <h4>Help</h4>
@@ -39,6 +39,7 @@ function Footer() {
             <li><Link to="/shipping">Shipping & Delivery</Link></li>
             <li><Link to="/track-order">Track Your Order</Link></li>
             <li><Link to="/faq">FAQ</Link></li>
+            <li><Link to="/about">About Us</Link></li>
             <li><Link to="/contact">Contact Us</Link></li>
           </ul>
           <h4 style={{marginTop: '20px'}}>Legal</h4>
@@ -50,7 +51,7 @@ function Footer() {
         <div className="footer-links">
           <h4>Contact</h4>
           <ul>
-            <li>Curacao, Caribbean</li>
+            <li>{BUSINESS.location}</li>
             <li><a href={`tel:${BUSINESS.phone}`}>{BUSINESS.phone}</a></li>
             <li><a href={`mailto:${BUSINESS.email}`}>{BUSINESS.email}</a></li>
           </ul>
@@ -63,11 +64,8 @@ function Footer() {
         </div>
       </div>
       <div className="footer-bottom">
-        <p>&copy; {new Date().getFullYear()} Unistyles Curacao. All rights reserved.</p>
-        <div className="payment-icons">
-          <i className="fab fa-cc-visa"></i>
-          <i className="fab fa-cc-mastercard"></i>
-        </div>
+        <p>&copy; {new Date().getFullYear()} UniStyles Curaçao. All rights reserved.</p>
+        <Link to="/terms" style={{ color: 'inherit', textDecoration: 'underline' }}>Payment &amp; return terms</Link>
       </div>
     </footer>
   )

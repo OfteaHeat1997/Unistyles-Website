@@ -1,10 +1,14 @@
 import { Link } from 'react-router-dom'
-import { getGeneralQuestionUrl } from '../utils/whatsapp'
+import { BUSINESS } from '../config'
 import { useDeliveryZones } from '../hooks/useDeliveryZones'
 import DeliveryMap from '../components/DeliveryMap'
 
 function Shipping() {
-  const { zones, freeShippingThreshold, isLoading } = useDeliveryZones()
+  const { zones, freeShippingThreshold, isLoading, error, refetch } = useDeliveryZones()
+  const availableZones = isLoading || error ? [] : (zones || []).map(zone => {
+    const freeThreshold = zone.freeThreshold ?? freeShippingThreshold ?? null
+    return { ...zone, freeThreshold, fee: freeThreshold === 0 ? 0 : zone.fee, neighborhoods: zone.neighborhoods || [] }
+  })
 
   return (
     <>
@@ -22,109 +26,92 @@ function Shipping() {
           <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '32px', marginBottom: '10px', textAlign: 'center' }}>
             Shipping & Delivery
           </h1>
-          <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', marginBottom: '40px', maxWidth: '600px', margin: '0 auto 40px' }}>
-            We deliver to every corner of Curacao. Check your zone, fee and delivery time below.
+          <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', maxWidth: '600px', margin: '0 auto 40px' }}>
+            Find your neighbourhood below to check delivery times, fees and any free delivery minimum. Confirm your address and total at checkout.
           </p>
 
-          {/* Free delivery banner */}
-          <div style={{
-            background: 'linear-gradient(135deg, #1A1A1A 0%, #2d2d2d 100%)', color: 'var(--white)',
-            padding: '30px', borderRadius: '12px', marginBottom: '40px', textAlign: 'center'
-          }}>
-            <i className="fas fa-truck" style={{ fontSize: '36px', color: 'var(--muted-gold)', marginBottom: '12px' }}></i>
-            <h2 style={{ fontSize: '24px', marginBottom: '5px' }}>
-              Free Delivery in Centro from <span style={{ color: 'var(--muted-gold)' }}>XCG {zones[0]?.freeThreshold ?? freeShippingThreshold}</span>
-            </h2>
-            <p style={{ color: 'rgba(255,255,255,0.7)' }}>Each zone has its own free-shipping threshold — see below</p>
-          </div>
-
-          {/* Interactive delivery map with zone polygons + geolocation */}
-          <div style={{ marginBottom: '40px' }}>
-            <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '20px' }}>
-              <i className="fas fa-map-marked-alt" style={{ color: 'var(--muted-gold)', marginRight: '10px' }}></i>
-              Delivery Coverage Map
-            </h2>
-            <DeliveryMap height={420} />
-            <p style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '8px' }}>
-              Hover a zone to see fees and ETA. Click <strong>Detect my zone</strong> to find your zone using GPS.
-            </p>
-          </div>
-
-          {/* Delivery Zones */}
-          <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '25px' }}>
-            <i className="fas fa-map-pin" style={{ color: 'var(--muted-gold)', marginRight: '10px' }}></i>
-            Delivery Zones
-          </h2>
-
           {isLoading ? (
-            <p style={{ color: 'var(--dark-warmth)' }}>Loading zones…</p>
+            <p role="status">Loading delivery zones…</p>
+          ) : !availableZones.length ? (
+            <p role="alert" style={{ marginBottom: 24 }}>
+              We can’t confirm delivery rates right now.{' '}
+              <button type="button" onClick={() => refetch()} style={{ padding: 10, cursor: 'pointer' }}>
+                Try again
+              </button>{' '}
+              or <Link to="/contact" style={{ textDecoration: 'underline' }}>contact us about your area</Link>.
+            </p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginBottom: '40px' }}>
-              {zones.map(zone => (
-                <div key={zone.id} style={{
-                  border: '1px solid var(--border-light)', borderRadius: '12px', overflow: 'hidden',
-                  boxShadow: '0 2px 10px rgba(0,0,0,0.04)'
-                }}>
-                  <div style={{
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    padding: '18px 24px', background: 'var(--cream-bg)', borderBottom: '1px solid var(--border-light)'
+            <>
+              {/* Interactive delivery map with zone polygons + geolocation */}
+              <div style={{ marginBottom: '40px' }}>
+                <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '20px' }}>
+                  <i className="fas fa-map-marked-alt" style={{ color: 'var(--muted-gold)', marginRight: '10px' }}></i>
+                  Delivery Coverage Map
+                </h2>
+                <DeliveryMap height={420} zones={availableZones} />
+              </div>
+
+              {/* Delivery Zones */}
+              <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '25px' }}>
+                <i className="fas fa-map-pin" style={{ color: 'var(--muted-gold)', marginRight: '10px' }}></i>
+                Delivery Zones
+              </h2>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginBottom: '40px' }}>
+                {availableZones.map(zone => (
+                  <div key={zone.id} style={{
+                    border: '1px solid var(--border-light)', borderRadius: '12px', overflow: 'hidden',
+                    boxShadow: '0 2px 10px rgba(0,0,0,0.04)'
                   }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <div style={{
-                        width: '14px', height: '14px', borderRadius: '50%', background: zone.color, flexShrink: 0
-                      }}></div>
-                      <div>
-                        <h3 style={{ fontSize: '16px', margin: 0 }}>{zone.name}</h3>
-                        <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', margin: 0 }}>
-                          <i className="fas fa-clock" style={{ marginRight: '4px' }}></i>{zone.estimatedDays}
-                          {zone.freeThreshold && (
-                            <> • Free over XCG {zone.freeThreshold}</>
-                          )}
-                        </p>
+                    <div style={{
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px',
+                      padding: '18px 24px', background: 'var(--cream-bg)', borderBottom: '1px solid var(--border-light)'
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <div style={{
+                          width: '14px', height: '14px', borderRadius: '50%', background: zone.color, flexShrink: 0
+                        }}></div>
+                        <div>
+                          <h3 style={{ fontSize: '16px', margin: 0 }}>{zone.name}</h3>
+                          <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', margin: 0 }}>
+                            <i className="fas fa-clock" style={{ marginRight: '4px' }}></i>{zone.estimatedDays}
+                            {zone.freeThreshold != null && Number(zone.fee) > 0 && (
+                              <> • Free from XCG {zone.freeThreshold}</>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <span style={{
+                        background: Number(zone.fee) === 0 ? '#e8f5e9' : '#fff3e0',
+                        color: 'var(--charcoal)',
+                        padding: '6px 16px', borderRadius: '20px',
+                        fontSize: '14px', fontWeight: '700'
+                      }}>
+                        {Number(zone.fee) === 0 ? 'FREE' : `XCG ${zone.fee}`}
+                      </span>
+                    </div>
+
+                    <div style={{ padding: '16px 24px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))', gap: '12px' }}>
+                        {zone.neighborhoods.length === 0 && <p>Ask us to confirm your area.</p>}
+                        {zone.neighborhoods.map(area => (
+                          <div key={area.name} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                            <i className="fas fa-map-marker-alt" style={{ color: zone.color, marginTop: '3px', fontSize: '12px', flexShrink: 0 }}></i>
+                            <div>
+                              <span style={{ fontWeight: '600', fontSize: '14px' }}>{area.name}</span>
+                              {area.desc && (
+                                <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', margin: '2px 0 0' }}>{area.desc}</p>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
-                    <span style={{
-                      background: zone.fee === 0 ? '#e8f5e9' : '#fff3e0',
-                      color: zone.color,
-                      padding: '6px 16px', borderRadius: '20px',
-                      fontSize: '14px', fontWeight: '700'
-                    }}>
-                      {zone.fee === 0 ? 'FREE' : `XCG ${zone.fee}`}
-                    </span>
                   </div>
-
-                  <div style={{ padding: '16px 24px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '12px' }}>
-                      {zone.neighborhoods.map(area => (
-                        <div key={area.name} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                          <i className="fas fa-map-marker-alt" style={{ color: zone.color, marginTop: '3px', fontSize: '12px', flexShrink: 0 }}></i>
-                          <div>
-                            <span style={{ fontWeight: '600', fontSize: '14px' }}>{area.name}</span>
-                            {area.desc && (
-                              <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', margin: '2px 0 0' }}>{area.desc}</p>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Zone Legend */}
-          <div style={{
-            display: 'flex', justifyContent: 'center', gap: '30px', flexWrap: 'wrap',
-            padding: '20px', background: 'var(--cream-bg)', borderRadius: '10px', marginBottom: '40px'
-          }}>
-            {zones.map(zone => (
-              <div key={zone.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-                <div style={{ width: '12px', height: '12px', borderRadius: '50%', background: zone.color }}></div>
-                <span>{zone.name.split('—')[0].trim()}: <strong>{zone.fee === 0 ? 'FREE' : `XCG ${zone.fee}`}</strong></span>
+                ))}
               </div>
-            ))}
-          </div>
+            </>
+          )}
 
           {/* How It Works */}
           <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '25px' }}>
@@ -133,9 +120,9 @@ function Shipping() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '20px', marginBottom: '40px' }}>
             {[
               { icon: 'fa-shopping-bag', title: '1. Place Order', desc: 'Online or via WhatsApp' },
-              { icon: 'fa-check-circle', title: '2. Confirmation', desc: 'WhatsApp confirmation within 1 hour' },
+              { icon: 'fa-check-circle', title: '2. Confirmation', desc: 'Check the address and delivery fee' },
               { icon: 'fa-box', title: '3. Preparation', desc: 'We prepare & pack your order' },
-              { icon: 'fa-home', title: '4. Delivery', desc: 'Delivered to your door in Curacao' }
+              { icon: 'fa-home', title: '4. Delivery', desc: 'Receive your order at the agreed address' }
             ].map(step => (
               <div key={step.title} style={{
                 textAlign: 'center', padding: '25px 15px', background: 'var(--white)',
@@ -164,19 +151,19 @@ function Shipping() {
             </h3>
             <ul style={{ fontSize: '14px', lineHeight: '2', paddingLeft: '20px', color: 'var(--charcoal)', margin: 0 }}>
               <li>Delivery times are estimates and may vary during holidays or busy periods</li>
-              <li>You will receive a WhatsApp message when your order is on the way</li>
+              <li>Use <Link to="/track-order" style={{ textDecoration: 'underline' }}>Track Your Order</Link> to check its status</li>
               <li>Someone must be available at the delivery address to receive the package</li>
               <li>For Cash on Delivery orders, please have the exact amount ready</li>
-              <li>Each zone has its own free-shipping threshold (shown above)</li>
+              <li>If your neighbourhood is missing, check with us before ordering</li>
             </ul>
           </div>
 
           {/* CTA */}
           <div style={{ textAlign: 'center', padding: '30px', background: 'var(--cream-bg)', borderRadius: '12px' }}>
             <h3 style={{ marginBottom: '8px' }}>Not sure about your delivery zone?</h3>
-            <p style={{ color: 'var(--dark-warmth)', marginBottom: '20px' }}>Send us your address via WhatsApp and we'll confirm your zone and delivery fee</p>
+            <p style={{ color: 'var(--dark-warmth)', marginBottom: '20px' }}>Tell us your neighbourhood on WhatsApp so we can check the delivery options.</p>
             <a
-              href={getGeneralQuestionUrl()}
+              href={'https://wa.me/' + BUSINESS.whatsapp + '?text=' + encodeURIComponent('Bon dia! Can you confirm the delivery fee for my neighbourhood?')}
               className="btn-whatsapp"
               target="_blank"
               rel="noopener noreferrer"

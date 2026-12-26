@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 
 // Nominatim (OpenStreetMap) free geocoder, scoped to Curaçao (cw).
-// Usage policy: max 1 req/sec, attribution required.
-// We debounce 400ms which is well within the limit for an autocomplete.
+// Only send the address on an explicit search. Manual entry remains available.
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search'
 
 async function searchNominatim(query, signal) {
@@ -36,8 +35,9 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const abortRef = useRef(null)
-  const timerRef = useRef(null)
+  const lastSearch = useRef(0)
   const containerRef = useRef(null)
+  const inputRef = useRef(null)
 
   useEffect(() => {
     function onClick(e) {
@@ -46,37 +46,37 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
       }
     }
     document.addEventListener('mousedown', onClick)
-    return () => document.removeEventListener('mousedown', onClick)
+    return () => {
+      document.removeEventListener('mousedown', onClick)
+      abortRef.current?.abort()
+    }
   }, [])
 
-  const handleInput = (e) => {
-    const next = e.target.value
-    onChange(next)
+  const handleInput = e => {
+    abortRef.current?.abort()
+    setOpen(false)
+    setResults([])
     setError('')
+    onChange(e.target.value)
+  }
 
-    if (timerRef.current) clearTimeout(timerRef.current)
-    if (abortRef.current) abortRef.current.abort()
-
-    if (next.trim().length < 3) {
-      setResults([])
-      setOpen(false)
-      return
-    }
-
-    timerRef.current = setTimeout(async () => {
-      const ctrl = new AbortController()
-      abortRef.current = ctrl
-      setLoading(true)
-      try {
-        const data = await searchNominatim(next, ctrl.signal)
+  const search = async () => {
+    if (loading || value.trim().length < 3 || Date.now() - lastSearch.current < 1000) return
+    lastSearch.current = Date.now()
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    setLoading(true)
+    setError('')
+    try {
+      const data = await searchNominatim(value.trim(), ctrl.signal)
+      if (!ctrl.signal.aborted) {
         setResults(data)
-        setOpen(true)
-      } catch (err) {
-        if (err.name !== 'AbortError') setError('Could not search addresses')
-      } finally {
-        setLoading(false)
+        setOpen(data.length > 0)
+        if (!data.length) setError('No matches. You can enter the address manually.')
       }
-    }, 400)
+    } catch (error) {
+      if (!ctrl.signal.aborted) setError('Search unavailable. You can enter the address manually.')
+    } finally { setLoading(false) }
   }
 
   const handlePick = (item) => {
@@ -95,24 +95,36 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
   }
 
   return (
-    <div ref={containerRef} style={{ position: 'relative' }}>
+    <div ref={containerRef} style={{ position: 'relative' }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && (open || loading)) {
+          event.preventDefault()
+          abortRef.current?.abort()
+          setOpen(false)
+          setResults([])
+          inputRef.current?.focus()
+        }
+      }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
       <input
         type="text"
+        ref={inputRef}
+        aria-label="Street address"
+        maxLength={255}
         value={value}
         onChange={handleInput}
         onFocus={() => results.length > 0 && setOpen(true)}
         placeholder={placeholder}
         required={required}
-        autoComplete="off"
+        autoComplete="street-address"
         style={{ width: '100%', padding: '12px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
       />
-      {loading && (
-        <span style={{ position: 'absolute', right: '12px', top: '12px', fontSize: '12px', color: 'var(--dark-warmth)' }}>
-          <i className="fas fa-spinner fa-spin"></i>
-        </span>
-      )}
+      <button type="button" disabled={loading || value.trim().length < 3} aria-expanded={open} onClick={search}
+        style={{ marginTop: 6, background: 'none', border: 0, textDecoration: 'underline', cursor: 'pointer' }}>
+        {loading ? 'Searching…' : 'Find address with OpenStreetMap (optional)'}
+      </button>
       {error && (
-        <p style={{ fontSize: '12px', color: '#c0392b', marginTop: '4px' }}>{error}</p>
+        <p role="status" style={{ fontSize: '12px', color: '#c0392b', marginTop: '4px' }}>{error}</p>
       )}
       {open && results.length > 0 && (
         <ul style={{

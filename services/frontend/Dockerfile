@@ -29,7 +29,12 @@ RUN npm run build
 FROM nginx:alpine
 
 RUN rm /etc/nginx/conf.d/default.conf
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# A standalone deployment uses the configured public API. Compose supplies its
+# own in-network service URL at runtime. Only substitute this one variable.
+ARG VITE_API_URL=http://backend:3000
+ENV UNISTYLES_API_UPSTREAM=$VITE_API_URL
+ENV NGINX_ENVSUBST_FILTER=^UNISTYLES_API_UPSTREAM$
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 EXPOSE 80

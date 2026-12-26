@@ -1,73 +1,37 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { getGeneralQuestionUrl } from '../utils/whatsapp'
+import { Returns } from './StorePolicy'
 
-const faqs = [
-  { q: 'How do I place an order?', a: 'Browse our products, add items to your cart, and proceed to checkout. You can also order directly via WhatsApp by clicking the WhatsApp button on any product.' },
-  { q: 'What payment methods do you accept?', a: 'We accept Cash on Delivery (COD), Sentoo (bank, Visa/Mastercard, iDEAL), and direct bank transfer to our MCB account.' },
-  { q: 'How much is delivery?', a: 'Delivery is FREE on orders over XCG 80. For smaller orders, delivery fees range from XCG 0-10 depending on your location in Curacao.' },
-  { q: 'How long does delivery take?', a: 'Most orders within Willemstad are delivered within 1-2 business days. Outer areas (Banda Abou, Banda Ariba) may take 2-3 business days.' },
-  { q: 'Can I return a product?', a: 'Yes, unused items in original packaging can be returned within 7 days. Perfumes and personal care items are non-returnable for hygiene reasons. Contact us via WhatsApp to arrange a return.' },
-  { q: 'Are the products authentic?', a: 'Yes! All our products are 100% authentic, sourced directly from Colombian brands like Leonisa, L\'Bel, Esika, Yanbal, and Cyzone.' },
-  { q: 'How do I track my order?', a: 'You\'ll receive order updates via WhatsApp. You can also check your order status in your account profile or contact us with your order number.' },
-  { q: 'Do you have a physical store?', a: 'We are an online-only store based in Curacao, offering home delivery across the island.' },
-  { q: 'How do I find my bra size?', a: 'Check our size guide on any bra product page. If you\'re unsure, contact us via WhatsApp and we\'ll help you find the perfect fit!' },
-  { q: 'Can I cancel my order?', a: 'Orders can be cancelled if they haven\'t been shipped yet. Contact us via WhatsApp as soon as possible to request a cancellation.' }
+const questions = [
+  ['How do I place an order?', <>Choose an item and any available size or colour, add it to your cart and go to checkout. You can also <Link to="/contact">ask for help</Link> before ordering.</>],
+  ['Which payment methods can I use?', <>Choose from the payment options shown at checkout. If you have a question about a payment, <Link to="/contact">contact us</Link> before paying.</>],
+  ['How much is delivery?', <>The fee and the amount needed for free delivery depend on your area. <Link to="/shipping">Check your delivery zone</Link> and review the total at checkout.</>],
+  ['How long does delivery take?', <>Check the estimated time for your area on our <Link to="/shipping">delivery page</Link>. Holidays and busy periods can affect delivery times.</>],
+  ['Can I return a product?', <Returns />],
+  ['How can I check product details?', <>Check the brand and reference on the product page. <Link to="/contact">Send us the reference</Link> if you need to confirm a colour, label or size.</>],
+  ['How do I track my order?', <>Open <Link to="/track-order">Track Your Order</Link> and enter the requested details. If you need help, <Link to="/contact">contact us</Link> with your order number.</>],
+  ['Do you have a physical store?', <>UniStyles is an online store based in Curaçao. See <Link to="/shipping">delivery options</Link> for your area.</>],
+  ['How do I choose my bra size?', <>Compare the size on your bra label with the sizes offered for your chosen colour. Some styles use letter sizes such as XL. For help, <Link to="/contact">send us the reference and your usual size</Link>.</>],
+  ['Can I cancel an order?', <><Link to="/contact">Contact us</Link> as soon as possible with your order number so we can check whether it has shipped and confirm your options.</>]
 ]
 
-function FAQ() {
-  const [openIndex, setOpenIndex] = useState(null)
-
+export default function FAQ() {
   return (
-    <>
-      <div style={{ background: 'var(--cream-bg)', padding: '15px 0' }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px', fontSize: '13px' }}>
-          <Link to="/" style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>Home</Link>
-          <span style={{ margin: '0 10px', color: 'var(--text-tertiary)' }}>/</span>
-          <span style={{ color: 'var(--muted-gold)' }}>FAQ</span>
-        </div>
-      </div>
-      <section style={{ padding: '60px 0', maxWidth: '800px', margin: '0 auto', paddingLeft: '20px', paddingRight: '20px' }}>
-        <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '32px', marginBottom: '10px', textAlign: 'center' }}>
-          Frequently Asked Questions
-        </h1>
-        <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', marginBottom: '40px' }}>
-          Find answers to common questions about ordering, delivery, and returns
-        </p>
-
-        <div>
-          {faqs.map((faq, i) => (
-            <div key={i} style={{ borderBottom: '1px solid var(--border-light)', marginBottom: '0' }}>
-              <button
-                onClick={() => setOpenIndex(openIndex === i ? null : i)}
-                style={{
-                  width: '100%', textAlign: 'left', padding: '20px 0', background: 'none', border: 'none',
-                  cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                  fontSize: '15px', fontWeight: '500', color: 'var(--dark)'
-                }}
-              >
-                {faq.q}
-                <i className={`fas fa-chevron-${openIndex === i ? 'up' : 'down'}`} style={{ color: 'var(--muted-gold)', fontSize: '12px', flexShrink: 0, marginLeft: '15px' }}></i>
-              </button>
-              {openIndex === i && (
-                <p style={{ padding: '0 0 20px', lineHeight: '1.8', color: 'var(--charcoal)', fontSize: '14px' }}>
-                  {faq.a}
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
-
-        <div style={{ textAlign: 'center', marginTop: '50px', padding: '30px', background: 'var(--cream-bg)', borderRadius: '10px' }}>
-          <h3 style={{ marginBottom: '10px' }}>Still have questions?</h3>
-          <p style={{ color: 'var(--dark-warmth)', marginBottom: '20px' }}>Our team is happy to help via WhatsApp</p>
-          <a href={getGeneralQuestionUrl()} className="btn-whatsapp" target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex' }}>
-            <i className="fab fa-whatsapp"></i> Chat with Us
-          </a>
-        </div>
-      </section>
-    </>
+    <section className="store-info store-faq">
+      <Link to="/">Home</Link>
+      <h1>Frequently Asked Questions</h1>
+      {questions.map(([question, answer]) => (
+        <details key={question} name="store-faq">
+          <summary>{question}</summary>
+          <p>{answer}</p>
+        </details>
+      ))}
+      <aside>
+        <h2>Still have questions?</h2>
+        <a href={getGeneralQuestionUrl()} className="btn-whatsapp" target="_blank" rel="noopener noreferrer">
+          Chat on WhatsApp
+        </a>
+      </aside>
+    </section>
   )
 }
-
-export default FAQ

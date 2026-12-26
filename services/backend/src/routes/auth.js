@@ -10,10 +10,18 @@ const { generateToken, generateRefreshToken, authenticate, blacklistToken } = re
 const { asyncHandler } = require('../middleware/errorHandler');
 const db = require('../utils/db');
 
+// Do not create an account that can never be verified or promise unavailable email.
+function requireAccountEmail(req, res, next) {
+    if (!process.env.SMTP_USER?.trim() || !process.env.SMTP_PASSWORD?.trim()) {
+        return res.status(503).json({ error: 'Account email is temporarily unavailable. Please try again later or check out as a guest.' });
+    }
+    next();
+}
+
 // ===========================================
 // POST /api/auth/register
 // ===========================================
-router.post('/register',
+router.post('/register', requireAccountEmail,
     [
         body('email').isEmail().normalizeEmail(),
         body('password')
@@ -64,7 +72,7 @@ router.post('/register',
                 process.env.JWT_SECRET,
                 { expiresIn: '7d' }
             );
-            const siteUrl = process.env.SITE_URL || 'http://localhost:5173';
+            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
             const verifyUrl = `${siteUrl}/verify-email?token=${verifyToken}`;
 
             const { sendVerificationEmail } = require('../utils/notifications');
@@ -73,25 +81,14 @@ router.post('/register',
                     console.error('Verification email failed:', err.message)
                 );
             }
-            console.log(`Verification email requested for ${user.email}`);
+
         } catch (err) {
             console.error('Failed to send verification email:', err.message);
         }
 
-        const token = generateToken(user);
-        const refreshToken = generateRefreshToken(user);
-
         res.status(201).json({
-            message: 'Registration successful. Please check your email to verify your account.',
-            user: {
-                id: user.id,
-                email: user.email,
-                firstName: user.first_name,
-                lastName: user.last_name,
-                role: 'customer'
-            },
-            token,
-            refreshToken
+            message: 'Please check your email to verify your account before signing in.',
+            needsVerification: true
         });
     })
 );
@@ -113,6 +110,9 @@ router.post('/verify-email',
         try {
             const jwt = require('jsonwebtoken');
             const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            if (await require('../middleware/auth').isTokenBlacklisted(token)) {
+                return res.status(400).json({ error: 'This link has already been used.' });
+            }
 
             if (decoded.purpose !== 'email-verification') {
                 return res.status(400).json({ error: 'Invalid verification token' });
@@ -134,7 +134,7 @@ router.post('/verify-email',
             res.json({ message: 'Email verified successfully! You can now log in.' });
         } catch (err) {
             if (err.name === 'TokenExpiredError') {
-                return res.status(400).json({ error: 'Verification link has expired. Please register again.' });
+                return res.status(400).json({ error: 'Verification link has expired. Request a new link from Sign In.' });
             }
             return res.status(400).json({ error: 'Invalid verification token' });
         }
@@ -145,7 +145,7 @@ router.post('/verify-email',
 // POST /api/auth/resend-verification
 // Resend email verification link
 // ===========================================
-router.post('/resend-verification',
+router.post('/resend-verification', requireAccountEmail,
     [body('email').isEmail().normalizeEmail()],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
@@ -167,7 +167,7 @@ router.post('/resend-verification',
                 process.env.JWT_SECRET,
                 { expiresIn: '7d' }
             );
-            const siteUrl = process.env.SITE_URL || 'http://localhost:5173';
+            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
             const verifyUrl = `${siteUrl}/verify-email?token=${verifyToken}`;
 
             const { sendVerificationEmail } = require('../utils/notifications');
@@ -236,7 +236,7 @@ router.post('/login',
                 email: user.email,
                 firstName: user.first_name,
                 lastName: user.last_name,
-                role: user.role || 'customer'
+                role: user.is_admin ? 'admin' : 'customer'
             },
             token,
             refreshToken
@@ -264,6 +264,7 @@ router.post('/refresh', asyncHandler(async (req, res) => {
         }
 
         const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
+        if (decoded.purpose !== 'refresh') return res.status(401).json({ error: 'Please sign in again.' });
 
         const result = await db.query(
             'SELECT * FROM users WHERE id = $1',
@@ -275,6 +276,7 @@ router.post('/refresh', asyncHandler(async (req, res) => {
         }
 
         const user = result.rows[0];
+        if (!user.is_verified) return res.status(401).json({ error: 'Verify your email first.' });
         const newToken = generateToken(user);
         const newRefreshToken = generateRefreshToken(user);
 
@@ -292,7 +294,7 @@ router.post('/refresh', asyncHandler(async (req, res) => {
 // ===========================================
 router.get('/me', authenticate, asyncHandler(async (req, res) => {
     const result = await db.query(
-        'SELECT id, email, first_name, last_name, phone, role, created_at FROM users WHERE id = $1',
+        'SELECT id, email, first_name, last_name, phone, is_admin, created_at FROM users WHERE id = $1',
         [req.user.id]
     );
 
@@ -308,7 +310,7 @@ router.get('/me', authenticate, asyncHandler(async (req, res) => {
             firstName: user.first_name,
             lastName: user.last_name,
             phone: user.phone,
-            role: user.role || 'customer',
+            role: user.is_admin ? 'admin' : 'customer',
             createdAt: user.created_at
         }
     });
@@ -335,7 +337,7 @@ router.post('/logout', authenticate, async (req, res) => {
 // POST /api/auth/forgot-password
 // Sends a password reset link via email
 // ===========================================
-router.post('/forgot-password',
+router.post('/forgot-password', requireAccountEmail,
     [body('email').isEmail().normalizeEmail()],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
@@ -360,7 +362,7 @@ router.post('/forgot-password',
             );
 
             // Build reset URL
-            const siteUrl = process.env.SITE_URL || 'http://localhost:5173';
+            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
             const resetUrl = `${siteUrl}/reset-password?token=${resetToken}`;
 
             // Send email (best-effort, don't fail the request)
@@ -373,7 +375,6 @@ router.post('/forgot-password',
                 console.error('Failed to send password reset email:', err.message);
             }
 
-            console.log(`Password reset requested for ${email}`);
         }
 
         // Always return success (security: don't reveal if email exists)
@@ -388,7 +389,7 @@ router.post('/forgot-password',
 router.post('/reset-password',
     [
         body('token').notEmpty().withMessage('Reset token required'),
-        body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters')
+        body('password').isLength({ min: 8 }).matches(/[A-Z]/).matches(/[0-9]/).withMessage('Use at least eight characters, a capital letter and a number.')
     ],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
@@ -401,6 +402,9 @@ router.post('/reset-password',
         try {
             const jwt = require('jsonwebtoken');
             const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            if (await require('../middleware/auth').isTokenBlacklisted(token)) {
+                return res.status(400).json({ error: 'This link has already been used.' });
+            }
 
             if (decoded.purpose !== 'password-reset') {
                 return res.status(400).json({ error: 'Invalid reset token' });

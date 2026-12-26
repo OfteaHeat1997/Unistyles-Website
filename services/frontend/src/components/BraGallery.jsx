@@ -8,6 +8,7 @@ export default function ProductGallery({ product, color = '', referenceOnly = fa
   const [failed, setFailed] = useState([])
   const dialog = useRef(null)
   const touch = useRef(null)
+  const lastSwipe = useRef(0)
   const views = getProductViews(product, color).filter(({ url }) => !failed.includes(url))
   const index = Math.max(0, views.findIndex(photo => photo.url === selected))
   const current = views[index]
@@ -41,7 +42,11 @@ export default function ProductGallery({ product, color = '', referenceOnly = fa
       const dx = event.changedTouches[0].clientX - touch.current.clientX
       const dy = event.changedTouches[0].clientY - touch.current.clientY
       touch.current = null
-      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) move(dx < 0 ? 1 : -1)
+      if (multiple && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        lastSwipe.current = Date.now()
+        if (event.cancelable) event.preventDefault()
+        move(dx < 0 ? 1 : -1)
+      }
     },
     onTouchCancel() { touch.current = null }
   }
@@ -72,7 +77,11 @@ export default function ProductGallery({ product, color = '', referenceOnly = fa
     <div className="bh-frame" {...swipe}>
       <button className="bh-open" type="button" aria-label={'Enlarge ' + alt}
         aria-haspopup="dialog"
-        onClick={() => dialog.current.showModal()}>
+        onClick={event => {
+          // Some mobile browsers synthesize a click after a completed swipe.
+          if (event.detail && Date.now() - lastSwipe.current < 400) return
+          dialog.current.showModal()
+        }}>
         {picture}
         <span className="bh-expand" aria-hidden="true">⤢</span>
       </button>

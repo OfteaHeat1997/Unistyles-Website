@@ -54,7 +54,9 @@ test('sunscreen uses the exterior cover and the distinct interior photo only onc
   assert.deepEqual(getProductViews(sunscreen), [
     { url: asset(front), label: 'Outside' }, { url: asset(back), label: 'Inside' }
   ])
-  assert.deepEqual(getProductViews({ ...sunscreen, category: { slug: 'cremas' } }), [])
+  assert.deepEqual(getProductViews({ ...sunscreen, category: { slug: 'cremas' } }), [
+    { url: asset(front), label: 'Main photo' }, { url: asset(back), label: 'Inside' }
+  ])
   assert.deepEqual(getProductViews({ ...sunscreen, image: '/images/photo-pending.svg',
     galleryViews: galleryViews([{ id: back, view: 'inside' }], asset) }),
     [{ url: asset(back), label: 'Inside' }])
@@ -89,4 +91,57 @@ test('switches color across sizes, preferring the current size and never a sold-
   assert.equal(white.size, '40B')
   assert.equal(initialBraVariant(bra, variants, white.size, white.color), white)
   assert.equal(changeBraVariant(variants, black, { color: 'ROJO' }), undefined)
+})
+
+test('non-BH galleries use actual Directus views with no duplicate cover or placeholder', () => {
+  for (const slug of ['cremas', 'colonias', 'panties', 'shapewear', 'limpieza-facial', 'desodorantes', 'accesorios']) {
+    const product = { category: { slug }, image: asset(front), galleryViews: galleryViews([
+      front, { id: back, view: 'detail' }, back, { id: full, view: 'side' }
+    ], asset) }
+    assert.deepEqual(getProductViews(product), [
+      { url: asset(front), label: 'Main photo' }, { url: asset(back), label: 'Detail' },
+      { url: asset(full), label: 'Side' }
+    ])
+    assert.deepEqual(getProductViews({ ...product, image: '/images/photo-pending.svg', galleryViews: [] }), [])
+  }
+})
+
+test('only an unambiguous initial back group can identify an otherwise untagged cover', () => {
+  const image = (view, color, id = back) => ({ id, view, color })
+  const check = photos => coverColor({ ...bra, galleryViews: galleryViews(photos, asset) })
+  assert.equal(check([image('detail', 'BEIGE')]), '')
+  assert.equal(check([image('front', 'RED'), image('back', 'RED', full)]), '')
+  assert.equal(check([image('back', 'BEIGE'), image('back', 'RED', full)]), '')
+  assert.equal(check([image('back', 'BEIGE'), image('front', 'BEIGE', full)]), '')
+  assert.equal(check([image('back', 'BEIGE'), image('fit', 'beige', full)]), 'BEIGE')
+})
+
+test('conflicting file tags and anonymous secondary views never mix colors', () => {
+  const product = { ...bra, variants: [{ color: 'BEIGE' }, { color: 'RED' }],
+    galleryViews: galleryViews([
+      { id: front, color: 'RED', view: 'front' }, { id: front, color: 'BEIGE', view: 'front' },
+      { id: back, color: 'BEIGE', view: 'back' }, { id: full, view: 'fit' }
+    ], asset) }
+  assert.equal(coverColor(product), '')
+  assert.deepEqual(getProductViews(product, 'RED'), [])
+  assert.deepEqual(getProductViews(product, 'BEIGE'), [{ url: asset(back), label: 'Back' }])
+  const clean = { ...product, galleryViews: product.galleryViews.slice(2) }
+  assert.deepEqual(getProductViews(clean, 'BEIGE').map(view => view.url), [asset(front), asset(back)])
+  assert.deepEqual(getProductViews(clean, 'RED'), [])
+})
+
+test('non-BH color galleries keep the selected color separate and label unfiltered views', () => {
+  const product = { ...bra, category: { slug: 'panties' }, galleryViews: galleryViews([
+    { id: front, view: 'front', color: 'Blue' }, { id: back, view: 'back', color: 'Red' }
+  ], asset) }
+  assert.deepEqual(getProductViews(product).map(view => view.label), ['Front · Blue', 'Back · Red'])
+  assert.deepEqual(getProductViews(product, 'red'), [{ url: asset(back), label: 'Back' }])
+  assert.deepEqual(getProductViews(product, 'white'), [])
+})
+
+test('a malformed deep link cannot silently select a different size', () => {
+  const variants = [{ size: '38B', color: 'BEIGE' }]
+  assert.equal(initialBraVariant(bra, variants, '368C', 'BEIGE'), undefined)
+  assert.equal(initialBraVariant(bra, variants, '38 b', 'beige'), variants[0])
+  assert.equal(initialBraVariant(bra, variants, null, null), variants[0])
 })

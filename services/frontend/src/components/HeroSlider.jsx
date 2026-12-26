@@ -1,165 +1,124 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useState, useEffect, useRef, useMemo } from 'react'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Link } from 'react-router-dom'
 import { useHomepage } from '../hooks/useProducts'
+import { CATEGORIES, BRANDS } from '../config'
+import ProductImage from './ProductImage'
 
-// Default slides — mix of videos and images
 const defaultSlides = [
   {
-    id: 1,
-    type: 'video',
-    src: '/images/Accesorrios/2026-02-06-145858095.mp4',
-    title: ['Elegance', 'Redefined'],
-    subtitle: 'Discover our premium Colombian accessories collection',
+    id: 'bras', type: 'image', src: '/images/hero-bra.jpg',
+    title: ['Everyday', 'Comfort'], subtitle: 'Find your favourite bra by size and colour',
+    cta: { text: 'Shop Bras', link: '/bras' }
+  },
+  {
+    id: 'accessories', type: 'image', src: '/images/cat-accesorios.jpg',
+    title: ['Finishing', 'Touches'], subtitle: 'Explore the accessories collection',
     cta: { text: 'Shop Accessories', link: '/accesorios' }
   },
   {
-    id: 2,
-    type: 'image',
-    src: '/images/hero-bra.jpg',
-    title: ['Timeless', 'Beauty'],
-    subtitle: 'Luxurious shapewear designed for the modern woman',
-    cta: { text: 'Shop Shapewear', link: '/shapewear' }
-  },
-  {
-    id: 3,
-    type: 'video',
-    src: '/images/Accesorrios/2026-02-04-181023290.mp4',
-    title: ['Handcrafted', 'Jewelry'],
-    subtitle: 'Unique pieces that tell your story',
-    cta: { text: 'View Collection', link: '/accesorios' }
-  },
-  {
-    id: 4,
-    type: 'image',
-    src: '/images/LEONISA_HD_04.jpg',
-    title: ['New', 'Collection'],
-    subtitle: 'Be the first to explore our latest arrivals',
-    cta: { text: 'Shop Now', link: '/bras' }
-  },
-  {
-    id: 5,
-    type: 'video',
-    src: '/images/Accesorrios/2026-02-04-192040283.mp4',
-    title: ['Colombian', 'Beauty'],
-    subtitle: 'Authentic brands delivered to your door in Curacao',
-    cta: { text: 'Explore', link: '/accesorios' }
-  },
-  {
-    id: 6,
-    type: 'image',
-    src: '/images/LEONISA_HD_05.jpg',
-    title: ['Perfect', 'Comfort'],
-    subtitle: 'Premium quality lingerie for everyday confidence',
-    cta: { text: 'Shop Lingerie', link: '/bras' }
-  },
-  {
-    id: 7,
-    type: 'video',
-    src: '/images/Accesorrios/2026-02-05-011458411.mp4',
-    title: ['Shine', 'Bright'],
-    subtitle: 'Statement accessories for every occasion',
-    cta: { text: 'Shop Now', link: '/accesorios' }
+    id: 'leonisa', type: 'image', src: '/images/LEONISA_HD_04.jpg',
+    title: ['Discover', 'Leonisa'], subtitle: 'Explore lingerie and shapewear',
+    cta: { text: 'Shop Leonisa', link: '/brand/leonisa' }
   }
 ]
 
-// Side menu items
 const sideMenuItems = [
-  { label: 'Showroom', link: '/bras' },
-  { label: 'Collections', link: '/shapewear' },
-  { label: 'Perfumes', link: '/perfume' },
+  { label: 'Bras', link: '/bras' },
+  { label: 'Shapewear', link: '/shapewear' },
+  { label: 'Fragrances', link: '/perfume' },
   { label: 'Contact', link: '/contact' }
 ]
 
+const campaignPages = new Set([
+  ...CATEGORIES.map(c => '/' + c.slug), ...BRANDS.map(b => '/brand/' + b.id),
+  '/colonias', '/about', '/contact', '/shipping', '/faq', '/search'
+])
+
+function campaignLink(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null
+  const path = value.split(/[?#]/)[0].replace(/\/$/, '')
+  return campaignPages.has(path) || /^\/product\/[\w-]+$/.test(path) ? value : null
+}
+
 function HeroSlider() {
-  const [currentSlide, setCurrentSlide] = useState(0)
-  const [isPaused, setIsPaused] = useState(false)
-  const [direction, setDirection] = useState(1)
-  const [touchStart, setTouchStart] = useState(null)
-  const [touchEnd, setTouchEnd] = useState(null)
-  const sliderRef = useRef(null)
-  const videoRefs = useRef({})
-
-  // Fetch homepage data from Strapi
   const { data: homepageData } = useHomepage()
+  const reducedMotion = useReducedMotion()
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(() => !!reducedMotion)
+  const [hovering, setHovering] = useState(false)
+  const [direction, setDirection] = useState(1)
+  const [failedMedia, setFailedMedia] = useState([])
+  const touch = useRef(null)
+  const video = useRef(null)
+  const timer = useRef({})
 
-  // Transform Strapi hero slides or use defaults
   const slides = useMemo(() => {
-    if (homepageData?.heroSlides && homepageData.heroSlides.length > 0) {
-      return homepageData.heroSlides.map((slide, index) => ({
-        id: slide.id || index + 1,
-        type: slide.type || 'image',
-        src: slide.image || slide.legacyImage || defaultSlides[index]?.src,
-        title: [slide.title || '', slide.titleLine2 || ''],
-        subtitle: slide.subtitle || '',
-        cta: {
-          text: slide.buttonText || 'Shop Now',
-          link: slide.buttonLink || '/bras'
-        }
-      }))
-    }
-    return defaultSlides
-  }, [homepageData])
+    const published = (homepageData?.heroSlides || []).flatMap((item, i) => {
+      const src = item?.image || item?.legacyImage
+      if (typeof src !== 'string' || !src.trim() || failedMedia.includes(src) || !item.title) return []
+      const link = campaignLink(item.buttonLink)
+      return [{
+        id: item.id || i + 1,
+        type: String(item.type || '').toLowerCase().startsWith('video') || /\.(mp4|webm|mov)([?#]|$)/i.test(src) ? 'video' : 'image',
+        src, title: [item.title, item.titleLine2 || ''], subtitle: item.subtitle || '',
+        cta: link ? { text: item.buttonText || 'Explore', link } : null,
+        order: Number(item.sortOrder) || 0
+      }]
+    })
+    return published.length ? published.sort((a, b) => a.order - b.order) : defaultSlides
+  }, [homepageData, failedMedia])
 
   const totalSlides = slides.length
+  const currentSlide = index % totalSlides
+  const slide = slides[currentSlide]
+  const stopped = paused || hovering
+  const duration = slide.type === 'video' ? 8000 : 6000
+  const key = slide.id + '-' + slide.src
 
-  // Navigation
-  const goToSlide = useCallback((index) => {
-    setDirection(index > currentSlide ? 1 : -1)
-    setCurrentSlide(index)
-  }, [currentSlide])
+  function goToSlide(target) {
+    setDirection(target > currentSlide ? 1 : -1)
+    setIndex((target + totalSlides) % totalSlides)
+  }
 
-  const nextSlide = useCallback(() => {
-    setDirection(1)
-    setCurrentSlide((prev) => (prev + 1) % totalSlides)
-  }, [totalSlides])
+  const nextSlide = () => goToSlide(currentSlide + 1)
+  const prevSlide = () => goToSlide(currentSlide - 1)
+  const failMedia = () => setFailedMedia(previous => previous.includes(slide.src) ? previous : [...previous, slide.src])
 
-  const prevSlide = useCallback(() => {
-    setDirection(-1)
-    setCurrentSlide((prev) => (prev - 1 + totalSlides) % totalSlides)
-  }, [totalSlides])
-
-  // Auto-play: 6s for images, 8s for videos
   useEffect(() => {
-    if (isPaused) return
-    const slide = slides[currentSlide]
-    const duration = slide.type === 'video' ? 8000 : 6000
-    const interval = setTimeout(nextSlide, duration)
-    return () => clearTimeout(interval)
-  }, [isPaused, nextSlide, currentSlide, slides])
+    if (reducedMotion) setPaused(true)
+  }, [reducedMotion])
 
-  // Play/pause videos when slide changes
   useEffect(() => {
-    Object.entries(videoRefs.current).forEach(([idx, video]) => {
-      if (!video) return
-      if (parseInt(idx) === currentSlide) {
-        video.currentTime = 0
-        video.play().catch(() => {})
-      } else {
-        video.pause()
-      }
-    })
-  }, [currentSlide])
-
-  // Keyboard navigation
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextSlide()
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') prevSlide()
+    if (timer.current.key !== key) timer.current = { key, remaining: duration }
+    if (stopped || totalSlides < 2) return
+    const start = performance.now()
+    const timeout = setTimeout(() => {
+      setDirection(1)
+      setIndex((currentSlide + 1) % totalSlides)
+    }, timer.current.remaining)
+    return () => {
+      clearTimeout(timeout)
+      timer.current.remaining = Math.max(0, timer.current.remaining - (performance.now() - start))
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [nextSlide, prevSlide])
+  }, [currentSlide, key, totalSlides, stopped, duration])
 
-  // Touch handlers
-  const minSwipeDistance = 50
-  const onTouchStart = (e) => { setTouchEnd(null); setTouchStart(e.targetTouches[0].clientX) }
-  const onTouchMove = (e) => { setTouchEnd(e.targetTouches[0].clientX) }
-  const onTouchEnd = () => {
-    if (!touchStart || !touchEnd) return
-    const distance = touchStart - touchEnd
-    if (distance > minSwipeDistance) nextSlide()
-    if (distance < -minSwipeDistance) prevSlide()
+  useEffect(() => {
+    if (!video.current) return
+    if (stopped) video.current.pause()
+    else video.current.play().catch(() => setPaused(true))
+  }, [stopped, key])
+
+  function finishSwipe(event) {
+    if (!touch.current) return
+    const end = event.changedTouches[0]
+    const dx = end.clientX - touch.current.clientX
+    const dy = end.clientY - touch.current.clientY
+    touch.current = null
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx > 0) prevSlide()
+      else nextSlide()
+    }
   }
 
   const formatNumber = (num) => String(num).padStart(2, '0')
@@ -191,65 +150,37 @@ function HeroSlider() {
     visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: [0.4, 0, 0.2, 1] } }
   }
 
-  const slide = slides[currentSlide]
-
   return (
     <section
-      ref={sliderRef}
-      className="hero-slider"
-      onMouseEnter={() => setIsPaused(true)}
-      onMouseLeave={() => setIsPaused(false)}
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={onTouchEnd}
+      className="hero-slider" aria-roledescription="carousel" aria-label="Featured collections"
+      onPointerEnter={event => { if (event.pointerType === 'mouse') setHovering(true) }}
+      onPointerLeave={() => setHovering(false)}
+      onFocus={event => { if (event.target.matches(':focus-visible')) setPaused(true) }}
+      onKeyDown={event => {
+        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+          event.preventDefault()
+          if (event.key === 'ArrowRight') nextSlide()
+          else prevSlide()
+        }
+      }}
+      onTouchStart={event => { touch.current = event.touches.length === 1 ? event.touches[0] : null }}
+      onTouchEnd={finishSwipe}
+      onTouchCancel={() => { touch.current = null }}
     >
-      {/* Background Slides */}
-      <AnimatePresence initial={false} custom={direction} mode="wait">
-        <motion.div
-          key={currentSlide}
-          custom={direction}
-          variants={slideVariants}
-          initial="enter"
-          animate="center"
-          exit="exit"
-          className="hero-slide-bg"
-        >
-          {slide.type === 'video' ? (
-            <video
-              ref={(el) => { videoRefs.current[currentSlide] = el }}
-              className="hero-slide-media"
-              src={slide.src}
-              autoPlay
-              muted
-              loop
-              playsInline
-            />
-          ) : (
-            <div
-              className="hero-slide-media hero-slide-image"
-              style={{ backgroundImage: `url(${slide.src})` }}
-            />
-          )}
-
-          {/* Dark Gradient Overlay */}
-          <div className="hero-slide-overlay" />
-        </motion.div>
-      </AnimatePresence>
-
-      {/* Preload next video */}
-      {slides.map((s, idx) => (
-        s.type === 'video' && idx !== currentSlide ? (
-          <video
-            key={s.id}
-            ref={(el) => { videoRefs.current[idx] = el }}
-            src={s.src}
-            muted
-            playsInline
-            preload="auto"
-            style={{ display: 'none' }}
-          />
-        ) : null
-      ))}
+      <motion.div key={key} custom={direction} variants={reducedMotion ? undefined : slideVariants}
+        initial="enter" animate="center" className="hero-slide-bg">
+        {slide.type === 'video' ? (
+          <video ref={video} className="hero-slide-media" src={slide.src} muted loop playsInline
+            preload="metadata" onError={failMedia} />
+        ) : slides === defaultSlides ? (
+          <ProductImage className={'hero-slide-media hero-slide-image' + (stopped ? ' is-paused' : '')}
+            src={slide.src} alt="" />
+        ) : (
+          <img className={'hero-slide-media hero-slide-image' + (stopped ? ' is-paused' : '')}
+            src={slide.src} alt="" onError={failMedia} />
+        )}
+        <div className="hero-slide-overlay" />
+      </motion.div>
 
       {/* Logo - Top Left */}
       <Link to="/" className="hero-logo">
@@ -257,7 +188,7 @@ function HeroSlider() {
       </Link>
 
       {/* Side Navigation Menu - Left */}
-      <nav className="hero-side-nav">
+      <nav className="hero-side-nav" aria-label="Featured categories">
         {sideMenuItems.map((item, idx) => (
           <Link key={idx} to={item.link} className="hero-side-link">
             {item.label}
@@ -266,30 +197,30 @@ function HeroSlider() {
       </nav>
 
       {/* Main Content - Center */}
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode="wait" initial={!reducedMotion}>
         <motion.div
-          key={currentSlide}
-          variants={contentVariants}
+          key={key}
+          variants={reducedMotion ? undefined : contentVariants}
           initial="hidden"
           animate="visible"
           exit="exit"
           className="hero-content"
         >
           <div className="hero-content-inner">
-            <motion.h1 variants={itemVariants} className="hero-title">
+            <motion.h1 variants={reducedMotion ? undefined : itemVariants} className="hero-title">
               <span className="hero-title-line">{slide.title[0]}</span>
               <span className="hero-title-line hero-title-italic">{slide.title[1]}</span>
             </motion.h1>
 
-            <motion.p variants={itemVariants} className="hero-subtitle">
+            <motion.p variants={reducedMotion ? undefined : itemVariants} className="hero-subtitle">
               {slide.subtitle}
             </motion.p>
 
-            <motion.div variants={itemVariants}>
-              <Link to={slide.cta.link} className="hero-cta">
-                {slide.cta.text}
-              </Link>
-            </motion.div>
+            {slide.cta && (
+              <motion.div variants={reducedMotion ? undefined : itemVariants}>
+                <Link to={slide.cta.link} className="hero-cta">{slide.cta.text}</Link>
+              </motion.div>
+            )}
           </div>
         </motion.div>
       </AnimatePresence>
@@ -299,36 +230,38 @@ function HeroSlider() {
         <span className="hero-counter-current">{formatNumber(currentSlide + 1)}</span>
         <span className="hero-counter-sep">/</span>
         <span className="hero-counter-total">{formatNumber(totalSlides)}</span>
-        <div className="hero-progress">
-          <motion.div
-            className="hero-progress-bar"
-            initial={{ width: '0%' }}
-            animate={{ width: '100%' }}
-            transition={{ duration: slide.type === 'video' ? 8 : 6, ease: 'linear' }}
-            key={currentSlide}
-          />
-        </div>
+        {totalSlides > 1 && <div className="hero-progress">
+          <div className="hero-progress-bar" key={key} style={{
+            animation: 'storeSlideProgress ' + duration + 'ms linear both',
+            animationPlayState: stopped ? 'paused' : 'running'
+          }} />
+        </div>}
       </div>
 
       {/* Navigation Arrows - Bottom Center */}
-      <div className="hero-arrows">
-        <button onClick={prevSlide} className="hero-arrow" aria-label="Previous slide">
+      {(totalSlides > 1 || slide.type === 'video') && <div className="hero-arrows">
+        <button hidden={totalSlides < 2} onClick={prevSlide} className="hero-arrow" aria-label="Previous slide">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M19 12H5M12 19l-7-7 7-7" />
           </svg>
         </button>
-        <button onClick={nextSlide} className="hero-arrow" aria-label="Next slide">
+        <button className="hero-arrow" type="button" aria-label={paused ? 'Play slideshow' : 'Pause slideshow'}
+          onClick={() => { setPaused(!paused); setHovering(false) }}>
+          <span aria-hidden="true">{paused ? '▶' : 'Ⅱ'}</span>
+        </button>
+        <button hidden={totalSlides < 2} onClick={nextSlide} className="hero-arrow" aria-label="Next slide">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M5 12h14M12 5l7 7-7 7" />
           </svg>
         </button>
-      </div>
+      </div>}
 
       {/* Thumbnail Navigation - Right Side */}
-      <div className="hero-thumbnails">
+      {totalSlides > 1 && <div className="hero-thumbnails">
         {slides.map((s, idx) => (
           <button
-            key={s.id}
+            key={s.id + '-' + s.src}
+            aria-current={idx === currentSlide ? 'true' : undefined}
             onClick={() => goToSlide(idx)}
             className={`hero-thumb ${idx === currentSlide ? 'active' : ''}`}
             aria-label={`Go to slide ${idx + 1}`}
@@ -340,11 +273,11 @@ function HeroSlider() {
                 </svg>
               </div>
             ) : (
-              <img src={s.src} alt="" loading="lazy" />
+              <ProductImage src={s.src} alt="" loading="lazy" />
             )}
           </button>
         ))}
-      </div>
+      </div>}
     </section>
   )
 }

@@ -13,6 +13,7 @@ import {
   fetchCategory,
   fetchBrands,
   fetchHomepage,
+  fetchAvailableSelection,
   fetchPage,
   fetchBusinessSettings,
   searchProducts,
@@ -233,6 +234,15 @@ export function useBrands(options = {}) {
 /**
  * Hook to fetch homepage content
  */
+export function useAvailableSelection(enabled) {
+  return useQuery({
+    queryKey: ['products', 'available-selection'],
+    queryFn: fetchAvailableSelection,
+    enabled: USE_CMS && enabled,
+    staleTime: 60 * 1000
+  });
+}
+
 export function useHomepage() {
   return useQuery({
     queryKey: queryKeys.homepage,
@@ -313,7 +323,7 @@ export function useProductSearch(query, options = {}) {
   const { limit = 20 } = options;
 
   return useQuery({
-    queryKey: queryKeys.products.search(query),
+    queryKey: [...queryKeys.products.search(query), limit],
     queryFn: async () => {
       if (!USE_CMS || !query) {
         // Fallback to local search

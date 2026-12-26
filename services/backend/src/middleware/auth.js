@@ -69,6 +69,7 @@ const authenticate = async (req, res, next) => {
         }
 
         const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded.purpose || !decoded.email) return res.status(401).json({ error: 'Sign in again.' });
         req.user = decoded;
         req.token = token; // Store token for logout blacklisting
         next();
@@ -97,6 +98,7 @@ const optionalAuth = async (req, res, next) => {
             }
 
             const decoded = jwt.verify(token, JWT_SECRET);
+            if (decoded.purpose || !decoded.email) return next();
             req.user = decoded;
             req.token = token;
         }
@@ -154,7 +156,7 @@ const generateToken = (user) => {
  */
 const generateRefreshToken = (user) => {
     return jwt.sign(
-        { id: user.id },
+        { id: user.id, purpose: 'refresh' },
         JWT_SECRET,
         { expiresIn: '7d' }
     );

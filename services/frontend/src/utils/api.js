@@ -1,5 +1,6 @@
 // API Configuration
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+import cartService from '../services/cartService'
+const API_BASE_URL = '/api'
 
 // API helper for making requests
 async function request(endpoint, options = {}) {
@@ -38,21 +39,10 @@ export const api = {
   getCategories: () => request('/categories'),
 
   // Cart
-  getCart: () => request('/cart'),
-  addToCart: (productId, quantity, size, color) =>
-    request('/cart', {
-      method: 'POST',
-      body: JSON.stringify({ productId, quantity, size, color })
-    }),
-  updateCartItem: (itemId, quantity) =>
-    request(`/cart/${itemId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ quantity })
-    }),
-  removeFromCart: (itemId) =>
-    request(`/cart/${itemId}`, { method: 'DELETE' }),
-
-  // Orders
+  getCart: cartService.fetchCart,
+  addToCart: cartService.addToCart,
+  updateCartItem: cartService.updateCartItem,
+  removeFromCart: cartService.removeFromCart,
   createOrder: (orderData) =>
     request('/orders', {
       method: 'POST',
@@ -74,7 +64,7 @@ export const api = {
 
   // Newsletter
   subscribe: (email) =>
-    request('/newsletter', {
+    request('/newsletter/subscribe', {
       method: 'POST',
       body: JSON.stringify({ email })
     })

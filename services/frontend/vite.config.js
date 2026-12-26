@@ -1,8 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// Local dev only. In production each service has its own subdomain so
-// the frontend hits VITE_API_URL / VITE_DIRECTUS_URL directly (no proxy).
+// Use the same storefront API paths in Vite and production Nginx.
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3000'
 const DIRECTUS_URL = process.env.DIRECTUS_URL || 'http://localhost:8055'
 
@@ -12,6 +11,7 @@ export default defineConfig({
     port: 5173,
     host: true,
     proxy: {
+      '/ws': { target: BACKEND_URL, ws: true, changeOrigin: true },
       '/api': {
         target: BACKEND_URL,
         changeOrigin: true,

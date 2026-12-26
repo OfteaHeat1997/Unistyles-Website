@@ -9,6 +9,9 @@ function Login() {
   const { login, isAuthenticated, error: authError, clearError } = useAuth()
   const [formData, setFormData] = useState({ email: '', password: '' })
   const [error, setError] = useState('')
+  const [remember, setRemember] = useState(false)
+  const [verify, setVerify] = useState(false)
+  const [notice, setNotice] = useState(location.state?.notice || '')
   const [loading, setLoading] = useState(false)
 
   // Redirect if already authenticated
@@ -26,7 +29,9 @@ function Login() {
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value })
-    setError('') // Clear error on input change
+    setError('')
+    setVerify(false)
+    setNotice('')
   }
 
   const handleSubmit = async (e) => {
@@ -35,10 +40,11 @@ function Login() {
     setLoading(true)
 
     try {
-      const result = await login(formData.email, formData.password)
+      const result = await login(formData.email, formData.password, remember)
 
       if (!result.success) {
         setError(result.error)
+        setVerify(!!result.needsVerification)
       } else {
         // Navigate to previous page or home
         const from = location.state?.from?.pathname || '/'
@@ -62,18 +68,22 @@ function Login() {
             Sign in to your account
           </p>
 
+          {notice && <p role="status">{notice}</p>}
           {error && (
-            <div style={{ background: error.includes('verify') ? '#FFF3E0' : 'var(--error-bg)', color: error.includes('verify') ? '#E65100' : 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
+            <div style={{ background: verify ? '#FFF3E0' : 'var(--error-bg)', color: verify ? '#E65100' : 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
               {error}
-              {error.includes('verify') && (
+              {verify && (
                 <button onClick={async () => {
                   try {
-                    await fetch('/api/auth/resend-verification', {
+                    const res = await fetch('/api/auth/resend-verification', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ email: formData.email })
                     })
-                    setError('Verification email resent! Check your inbox.')
+                    const data = await res.json()
+                    if (!res.ok || !data.message) throw new Error()
+                    setError('')
+                    setNotice(data.message)
                   } catch { setError('Failed to resend. Try again later.') }
                 }} style={{ display: 'block', marginTop: '8px', background: 'none', border: 'none', color: '#E65100', textDecoration: 'underline', cursor: 'pointer', fontSize: '13px', padding: 0 }}>
                   Resend verification email
@@ -87,7 +97,7 @@ function Login() {
               <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email</label>
               <input
                 type="email"
-                name="email"
+                name="email" aria-label="Email" autoComplete="email"
                 value={formData.email}
                 onChange={handleChange}
                 required
@@ -100,7 +110,7 @@ function Login() {
               <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Password</label>
               <input
                 type="password"
-                name="password"
+                name="password" aria-label="Password" autoComplete="current-password"
                 value={formData.password}
                 onChange={handleChange}
                 required
@@ -111,7 +121,7 @@ function Login() {
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-                <input type="checkbox" />
+                <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
                 Remember me
               </label>
               <Link to="/forgot-password" style={{ fontSize: '13px', color: 'var(--muted-gold)' }}>Forgot password?</Link>

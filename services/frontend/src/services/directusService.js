@@ -65,7 +65,8 @@ function transformProduct(p) {
     compression: p.compression,
     material: p.material,
     badge: p.badge,
-    inStock: p.in_stock,
+    inStock: p.in_stock === true && (p.stock_quantity == null || Number(p.stock_quantity) > 0) &&
+      (!Array.isArray(p.variants) || !p.variants.length || p.variants.some(v => v?.inStock === true && Number(v.stockQuantity) > 0)),
     stockQuantity: p.stock_quantity == null ? undefined : Number(p.stock_quantity),
     featured: p.featured,
     gender: p.gender,
@@ -74,6 +75,7 @@ function transformProduct(p) {
     intensity: p.intensity,
     occasion: p.occasion,
     season: p.season,
+    notes: { top: p.top_notes, middle: p.middle_notes, base: p.base_notes },
     topNotes: p.top_notes,
     middleNotes: p.middle_notes,
     baseNotes: p.base_notes,
@@ -129,7 +131,7 @@ function transformBrand(b) {
 }
 
 const PRODUCT_FIELDS = '*,image,gallery,variants,category_id.*,brand_id.*';
-const PRODUCT_LIST_FIELDS = 'id,legacy_id,slug,ref,name,description,price,compare_at_price,image,legacy_image,color,size,variants,style,compression,material,badge,in_stock,featured,gender,fragrance_family,scent_profile,intensity,occasion,season,top_notes,middle_notes,base_notes,volume,concentration,skin_type,skin_concern,application_area,texture,key_ingredients,spf,dermatologist_tested,routine_step,time_of_use,sort_order,category_id.id,category_id.name,category_id.slug,brand_id.id,brand_id.name,brand_id.slug';
+const PRODUCT_LIST_FIELDS = 'id,legacy_id,slug,ref,name,description,price,compare_at_price,image,legacy_image,color,size,variants,style,compression,material,badge,in_stock,stock_quantity,featured,gender,fragrance_family,scent_profile,intensity,occasion,season,top_notes,middle_notes,base_notes,volume,concentration,skin_type,skin_concern,application_area,texture,key_ingredients,spf,dermatologist_tested,routine_step,time_of_use,sort_order,category_id.id,category_id.name,category_id.slug,brand_id.id,brand_id.name,brand_id.slug';
 
 /**
  * Translate Strapi-style sort like "sortOrder:asc" / "name:desc" into
@@ -149,7 +151,7 @@ function translateSort(sort) {
 }
 
 export async function fetchProducts(options = {}) {
-  const { category, brand, featured, limit = 25, page = 1, sort = 'sortOrder:asc' } = options;
+  const { category, brand, featured, search, limit = 25, page = 1, sort = 'sortOrder:asc' } = options;
 
   const params = {
     fields: ['bras', 'bloqueador'].includes(category) ? PRODUCT_LIST_FIELDS + ',gallery' : PRODUCT_LIST_FIELDS,
@@ -158,6 +160,11 @@ export async function fetchProducts(options = {}) {
     sort: [translateSort(sort), 'id'].filter(Boolean).join(','),
     meta: 'filter_count',
   };
+  if (search) {
+    for (const [i, field] of ['name', 'ref', 'brand_id][name', 'description'].entries()) {
+      params['filter[_or][' + i + '][' + field + '][_icontains]'] = search;
+    }
+  }
   if (category) params['filter[category_id][slug][_eq]'] = category === 'perfume' ? 'colonias' : category;
   if (brand) params['filter[brand_id][slug][_eq]'] = brand;
   if (featured !== undefined) params['filter[featured][_eq]'] = featured;
@@ -167,7 +174,7 @@ export async function fetchProducts(options = {}) {
   const seen = new Set();
   let total;
   while (true) {
-    const res = await fetch(buildUrl('/products', params), category ? { cache: 'no-store' } : undefined);
+    const res = await fetch(buildUrl('/products', params), { cache: 'no-store' });
     if (!res.ok) throw new Error('Failed to fetch products: ' + res.status);
     const data = await parseJsonResponse(res);
     if (!Array.isArray(data.data)) throw new Error('Invalid product response');
@@ -265,6 +272,27 @@ export async function fetchBrands(options = {}) {
   }
 }
 
+export async function fetchAvailableSelection() {
+  const res = await fetch(buildUrl('/products', {
+    fields: 'id,name,price,image,stock_quantity,in_stock,variants,category_id.name,category_id.slug,brand_id.name',
+    'filter[in_stock][_eq]': true,
+    'filter[stock_quantity][_gt]': 0,
+    'filter[image][_nnull]': true,
+    'filter[price][_gt]': 0,
+    sort: 'sort_order,id', limit: 50
+  }), { cache: 'no-store' });
+  if (!res.ok) throw new Error('Could not load available items.');
+  const { data } = await parseJsonResponse(res);
+  if (!Array.isArray(data)) throw new Error('Invalid product selection.');
+  const candidates = data.map(transformProduct).filter(p => p?.inStock && p.name && p.image !== '/images/photo-pending.svg');
+  // Give each available collection a place before repeating a category.
+  const selected = new Map();
+  for (const product of candidates) {
+    if (!selected.has(product.category?.slug)) selected.set(product.category?.slug, product);
+  }
+  return [...new Set([...selected.values(), ...candidates])].slice(0, 7);
+}
+
 export async function fetchHomepage() {
   try {
     const res = await fetch(buildUrl('/homepage', { fields: '*' }));
@@ -277,6 +305,7 @@ export async function fetchHomepage() {
     // that way. We resolve them to public asset URLs here.
     const heroSlides = (h.hero_slides || []).map((slide) => ({
       id: slide.id,
+      type: slide.type || slide.media_type,
       title: slide.title,
       titleLine2: slide.titleLine2 || slide.title_line_2,
       subtitle: slide.subtitle,
@@ -392,22 +421,10 @@ export async function fetchBusinessSettings() {
 }
 
 export async function searchProducts(query, options = {}) {
-  const { limit = 20 } = options;
-  const params = {
-    fields: PRODUCT_LIST_FIELDS,
-    search: query,
-    limit,
-  };
-
-  try {
-    const res = await fetch(buildUrl('/products', params));
-    if (!res.ok) throw new Error(`Failed to search products: ${res.status}`);
-    const data = await parseJsonResponse(res);
-    return data.data.map(transformProduct);
-  } catch (e) {
-    console.warn('Product search failed:', e.message);
-    return [];
-  }
+  const search = query.trim()
+  if (search.length < 2) return []
+  const { products } = await fetchProducts(options.limit == null ? { search } : { search, ...options })
+  return products
 }
 
 export const directusConfig = {

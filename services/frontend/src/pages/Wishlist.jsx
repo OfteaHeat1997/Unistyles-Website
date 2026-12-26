@@ -4,13 +4,16 @@ import { useProducts } from '../hooks/useProducts'
 import ProductCard from '../components/ProductCard'
 
 function getStoredWishlist() {
-  try { return JSON.parse(localStorage.getItem('unistyles_wishlist') || '[]') }
+  try {
+    const ids = JSON.parse(localStorage.getItem('unistyles_wishlist') || '[]')
+    return Array.isArray(ids) ? ids.map(Number).filter(Number.isSafeInteger) : []
+  }
   catch { return [] }
 }
 
 function Wishlist() {
   const [wishlistIds, setWishlistIds] = useState(getStoredWishlist)
-  const { data: productsData } = useProducts({ limit: 500 })
+  const { data: productsData, isLoading, isError, refetch } = useProducts({ enabled: !!wishlistIds.length })
 
   // Re-read on focus (in case another tab changed it)
   useEffect(() => {
@@ -27,6 +30,8 @@ function Wishlist() {
     setWishlistIds(next)
   }
 
+  if (isLoading) return <p role="status">Loading your wishlist…</p>
+  if (isError && wishlistIds.length) return <p role="alert">Could not load your wishlist. <button onClick={() => refetch()}>Try again</button></p>
   return (
     <>
       <div style={{ background: 'var(--cream-bg)', padding: '15px 0' }}>
@@ -45,8 +50,9 @@ function Wishlist() {
             {wishlistProducts.length} {wishlistProducts.length === 1 ? 'item' : 'items'} saved
           </p>
 
+          {wishlistIds.length > wishlistProducts.length && <p role="status">Some saved products are no longer listed.</p>}
           {wishlistProducts.length > 0 ? (
-            <div className="products-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))' }}>
+            <div className="products-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(250px, 100%), 1fr))' }}>
               {wishlistProducts.map(product => (
                 <div key={product.id} style={{ position: 'relative' }}>
                   <ProductCard product={product} />
@@ -57,7 +63,7 @@ function Wishlist() {
                       background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%',
                       width: '32px', height: '32px', cursor: 'pointer', fontSize: '14px', color: '#c0392b'
                     }}
-                    title="Remove from wishlist"
+                    aria-label={`Remove ${product.name} from wishlist`} title="Remove from wishlist"
                   >
                     <i className="fas fa-times"></i>
                   </button>

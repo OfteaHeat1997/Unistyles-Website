@@ -1,6 +1,9 @@
 import { Link } from 'react-router-dom'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 
+import { storeBrands } from '../components/storeNavigation'
+import './StoreInfo.css'
+
 function About() {
   return (
     <div className="about-page">
@@ -8,9 +11,9 @@ function About() {
       <section className="about-hero">
         <div className="about-hero-overlay"></div>
         <div className="about-hero-content">
-          <span className="about-tagline">Est. 2020 - Curacao</span>
-          <h1>Elevating Caribbean Beauty</h1>
-          <p>Premium Colombian fashion and beauty, curated for the modern Caribbean woman.</p>
+          <span className="about-tagline">UniStyles · Curaçao</span>
+          <h1>About UniStyles</h1>
+          <p>Lingerie, beauty and accessories for everyday life in Curaçao.</p>
         </div>
       </section>
 
@@ -19,22 +22,13 @@ function About() {
         <div className="about-container">
           <div className="mission-grid">
             <div className="mission-text">
-              <span className="section-label">Our Mission</span>
-              <h2>Empowering Confidence Through Quality</h2>
-              <p>
-                At Unistyles, we believe every woman deserves to feel confident and beautiful.
-                We bridge the gap between Colombia's finest fashion houses and the vibrant
-                women of Curacao, delivering authentic products that celebrate femininity,
-                comfort, and elegance.
-              </p>
-              <p>
-                Our commitment goes beyond selling products. We provide personalized service,
-                expert guidance on sizing and style, and a shopping experience that makes
-                you feel valued and understood.
-              </p>
+              <span className="section-label">Our collection</span>
+              <h2>Start with the fit</h2>
+              <p>Looking for a familiar bra? Use the reference on its label to find the style, then check the available colours and sizes. Some styles use a band and cup size, while others use letters.</p>
+              <p>If you’re unsure, send us the reference and the size you usually wear. We can help you compare your options.</p>
             </div>
             <div className="mission-image">
-              <img src="/images/LEONISA_HD_02.jpg" alt="Unistyles Quality" />
+              <img src="/images/LEONISA_HD_02.jpg" alt="Leonisa lingerie collection" loading="lazy" />
             </div>
           </div>
         </div>
@@ -45,50 +39,13 @@ function About() {
         <div className="about-container">
           <div className="story-grid">
             <div className="story-image">
-              <img src="/images/LEONISA_HD_04.jpg" alt="Our Journey" />
+              <img src="/images/LEONISA_HD_04.jpg" alt="Leonisa collection" loading="lazy" />
             </div>
             <div className="story-text">
-              <span className="section-label">Our Story</span>
-              <h2>From Passion to Purpose</h2>
-              <p>
-                Unistyles was born from a simple observation: Caribbean women were searching
-                for high-quality Colombian lingerie and beauty products that combined superior
-                craftsmanship with accessible pricing.
-              </p>
-              <p>
-                What started as a small venture in 2020 has grown into Curacao's trusted
-                destination for authentic Colombian brands. We've served hundreds of satisfied
-                customers, each one reinforcing our belief that quality and personal service
-                make all the difference.
-              </p>
-              <p>
-                Today, we're proud to offer curated collections from Colombia's most beloved
-                brands, delivered with the warmth and care that defines Caribbean hospitality.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Stats Section */}
-      <section className="about-stats">
-        <div className="about-container">
-          <div className="stats-grid">
-            <div className="stat-item">
-              <span className="stat-number">500+</span>
-              <span className="stat-label">Happy Customers</span>
-            </div>
-            <div className="stat-item">
-              <span className="stat-number">5</span>
-              <span className="stat-label">Premium Brands</span>
-            </div>
-            <div className="stat-item">
-              <span className="stat-number">100%</span>
-              <span className="stat-label">Authentic Products</span>
-            </div>
-            <div className="stat-item">
-              <span className="stat-number">4.9</span>
-              <span className="stat-label">Customer Rating</span>
+              <span className="section-label">Beauty</span>
+              <h2>Find your favourites</h2>
+              <p>Browse fragrances, skincare, sunscreen and personal care in one place. For a repeat purchase, check the product name and size on your packaging.</p>
+              <p>For help identifying an item, <Link to="/contact" style={{ textDecoration: 'underline' }}>get in touch</Link> with the brand and product name.</p>
             </div>
           </div>
         </div>
@@ -98,8 +55,8 @@ function About() {
       <section className="about-values">
         <div className="about-container">
           <div className="values-header">
-            <span className="section-label">What Sets Us Apart</span>
-            <h2>Our Promise to You</h2>
+            <span className="section-label">Customer care</span>
+            <h2>Shopping with UniStyles</h2>
           </div>
           <div className="values-grid">
             <div className="value-card">
@@ -109,8 +66,8 @@ function About() {
                   <path d="M9 12l2 2 4-4"/>
                 </svg>
               </div>
-              <h3>Authenticity Guaranteed</h3>
-              <p>Every product is sourced directly from authorized Colombian distributors. No imitations, ever.</p>
+              <h3>Product details</h3>
+              <p>Ask us to check a product reference, label or colour before you order.</p>
             </div>
             <div className="value-card">
               <div className="value-icon">
@@ -118,8 +75,8 @@ function About() {
                   <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
                 </svg>
               </div>
-              <h3>Personal Touch</h3>
-              <p>We offer one-on-one consultations via WhatsApp to help you find the perfect fit and style.</p>
+              <h3>Personal assistance</h3>
+              <p>Send us a WhatsApp message for help choosing a size or style.</p>
             </div>
             <div className="value-card">
               <div className="value-icon">
@@ -130,8 +87,8 @@ function About() {
                   <circle cx="18.5" cy="18.5" r="2.5"/>
                 </svg>
               </div>
-              <h3>Island-Wide Delivery</h3>
-              <p>We deliver to your doorstep anywhere in Curacao, with free shipping on orders over XCG 80.</p>
+              <h3>Delivery in Curaçao</h3>
+              <p>Check <Link to="/shipping">delivery fees and free delivery minimums</Link> for your area.</p>
             </div>
             <div className="value-card">
               <div className="value-icon">
@@ -141,8 +98,8 @@ function About() {
                   <line x1="12" y1="2" x2="12" y2="15"/>
                 </svg>
               </div>
-              <h3>Easy Returns</h3>
-              <p>Not the right fit? Return within 7 days for a full refund or exchange. No questions asked.</p>
+              <h3>Returns</h3>
+              <p>Return eligible items within 7 days of delivery. <Link to="/terms">See conditions and exclusions</Link>.</p>
             </div>
           </div>
         </div>
@@ -152,31 +109,16 @@ function About() {
       <section className="about-brands">
         <div className="about-container">
           <div className="brands-header">
-            <span className="section-label">Our Partners</span>
-            <h2>Brands We Proudly Represent</h2>
-            <p>We've partnered with Colombia's most trusted names in fashion and beauty</p>
+            <span className="section-label">Our catalogue</span>
+            <h2>Shop by brand</h2>
           </div>
           <div className="about-brands-grid">
-            <div className="about-brand-item">
-              <h4>LEONISA</h4>
-              <p>Premium shapewear & lingerie</p>
-            </div>
-            <div className="about-brand-item">
-              <h4>L'BEL</h4>
-              <p>Luxury skincare & fragrances</p>
-            </div>
-            <div className="about-brand-item">
-              <h4>ESIKA</h4>
-              <p>Beauty & personal care</p>
-            </div>
-            <div className="about-brand-item">
-              <h4>CYZONE</h4>
-              <p>Trendy cosmetics & accessories</p>
-            </div>
-            <div className="about-brand-item">
-              <h4>YANBAL</h4>
-              <p>Premium fragrances & jewelry</p>
-            </div>
+            {storeBrands().map(brand => (
+              <Link className="about-brand-item" key={brand.id} to={brand.link}>
+                <h4>{brand.name}</h4>
+                <p>{brand.category}</p>
+              </Link>
+            ))}
           </div>
         </div>
       </section>
@@ -185,11 +127,11 @@ function About() {
       <section className="about-cta">
         <div className="about-container">
           <div className="cta-box">
-            <h2>Ready to Experience the Difference?</h2>
+            <h2>Need help choosing?</h2>
             <p>Browse our collection or reach out for personalized recommendations</p>
             <div className="cta-buttons">
               <Link to="/bras" className="btn-primary">
-                Explore Collection
+                Shop Bras
               </Link>
               <a
                 href={getGeneralInquiryUrl()}

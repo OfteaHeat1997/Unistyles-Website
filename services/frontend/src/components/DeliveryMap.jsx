@@ -28,14 +28,20 @@ function FlyToButton({ position }) {
   )
 }
 
-function DeliveryMap({ height = 400, onZoneDetected }) {
+function DeliveryMap({ height = 400, zones, onZoneDetected }) {
   const [userPos, setUserPos] = useState(null)
-  const [detectedZone, setDetectedZone] = useState(null)
+  const [detectedSlug, setDetectedSlug] = useState(null)
+  const detectedZone = zones.find(zone => zone.slug === detectedSlug)
   const [geoStatus, setGeoStatus] = useState('idle') // idle | locating | error | ok | outside
 
   const polygons = useMemo(() => {
     const items = []
-    for (const zone of CURACAO_ZONES) {
+    // The local file supplies approximate boundaries only. Checkout and
+    // this page share the same rates, labels and thresholds from the API.
+    for (const boundary of CURACAO_ZONES) {
+      const current = zones.find(candidate => candidate.slug === boundary.slug)
+      if (!current) continue
+      const zone = { ...current, polygon: boundary.polygon, multiPolygon: boundary.multiPolygon }
       if (zone.polygon) items.push({ zone, ring: zone.polygon })
       if (zone.multiPolygon) {
         zone.multiPolygon.forEach((ring, i) =>
@@ -44,10 +50,12 @@ function DeliveryMap({ height = 400, onZoneDetected }) {
       }
     }
     return items
-  }, [])
+  }, [zones])
 
   const detectMyZone = () => {
-    if (!('geolocation' in navigator)) {
+    setUserPos(null)
+    setDetectedSlug(null)
+    if (!navigator.geolocation || !window.isSecureContext) {
       setGeoStatus('error')
       return
     }
@@ -56,18 +64,21 @@ function DeliveryMap({ height = 400, onZoneDetected }) {
       (pos) => {
         const point = [pos.coords.latitude, pos.coords.longitude]
         setUserPos(point)
-        const zone = findZoneByPoint(point)
-        setDetectedZone(zone)
+        const boundary = findZoneByPoint(point)
+        const zone = boundary && zones.find(item => item.slug === boundary.slug)
+        setDetectedSlug(zone?.slug || null)
         setGeoStatus(zone ? 'ok' : 'outside')
         if (zone && onZoneDetected) onZoneDetected(zone, point)
       },
-      () => setGeoStatus('error'),
+      ({ code }) => setGeoStatus(code === 1 ? 'denied' : code === 3 ? 'timeout' : 'error'),
       { enableHighAccuracy: true, timeout: 10000 }
     )
   }
 
+  if (!polygons.length) return <p>Map boundaries are unavailable. Check your neighbourhood in the list below.</p>
+
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative', isolation: 'isolate' }}>
       <div style={{
         height,
         borderRadius: '12px', overflow: 'hidden',
@@ -101,8 +112,10 @@ function DeliveryMap({ height = 400, onZoneDetected }) {
             >
               <Tooltip sticky>
                 <strong>{zone.name}</strong><br />
-                {zone.fee === 0 ? 'FREE' : `XCG ${zone.fee}`} · {zone.estimatedDays}<br />
-                <span style={{ color: '#666' }}>Free over XCG {zone.freeThreshold}</span>
+                {Number(zone.fee) === 0 ? 'FREE' : `XCG ${zone.fee}`} · {zone.estimatedDays}<br />
+                {zone.freeThreshold != null && Number(zone.fee) > 0 && (
+                  <span style={{ color: '#666' }}>Free from XCG {zone.freeThreshold}</span>
+                )}
               </Tooltip>
             </Polygon>
           ))}
@@ -118,7 +131,7 @@ function DeliveryMap({ height = 400, onZoneDetected }) {
                 {detectedZone ? (
                   <>
                     <br />Zone: <strong>{detectedZone.name}</strong>
-                    <br />Fee: <strong>{detectedZone.fee === 0 ? 'FREE' : `XCG ${detectedZone.fee}`}</strong>
+                    <br />Fee: <strong>{Number(detectedZone.fee) === 0 ? 'FREE' : `XCG ${detectedZone.fee}`}</strong>
                   </>
                 ) : (
                   <><br />Outside known delivery zones</>
@@ -131,7 +144,10 @@ function DeliveryMap({ height = 400, onZoneDetected }) {
         </MapContainer>
       </div>
 
-      <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '12px', flexWrap: 'wrap' }}>
+      <p style={{ fontSize: '13px', marginTop: '10px' }}>
+        Boundaries are approximate. Use your location or check the list below without sharing it.
+      </p>
+      <div aria-live="polite" style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '12px', flexWrap: 'wrap' }}>
         <button
           type="button"
           onClick={detectMyZone}
@@ -150,20 +166,22 @@ function DeliveryMap({ height = 400, onZoneDetected }) {
         {geoStatus === 'ok' && detectedZone && (
           <span style={{ fontSize: '14px' }}>
             <i className="fas fa-check-circle" style={{ color: detectedZone.color, marginRight: '5px' }}></i>
-            You're in <strong>{detectedZone.name}</strong> — fee{' '}
-            <strong>{detectedZone.fee === 0 ? 'FREE' : `XCG ${detectedZone.fee}`}</strong>
+            Estimated zone · <strong>{detectedZone.name}</strong> · base fee{' '}
+            <strong>{Number(detectedZone.fee) === 0 ? 'FREE' : `XCG ${detectedZone.fee}`}</strong>
           </span>
         )}
         {geoStatus === 'outside' && (
           <span style={{ fontSize: '14px', color: '#c0392b' }}>
             <i className="fas fa-exclamation-circle" style={{ marginRight: '5px' }}></i>
-            Your location is outside Curaçao delivery coverage
+            We couldn’t match this location to a zone. Check your area in the list or contact us.
           </span>
         )}
+        {geoStatus === 'denied' && <span>Location access is blocked. Check the list below or allow location in your browser and retry.</span>}
+        {geoStatus === 'timeout' && <span>Location took too long. Try again or check your area below.</span>}
         {geoStatus === 'error' && (
           <span style={{ fontSize: '14px', color: '#c0392b' }}>
             <i className="fas fa-exclamation-triangle" style={{ marginRight: '5px' }}></i>
-            Could not get your location — please check browser permissions
+            Location is unavailable. Check your area below or contact us.
           </span>
         )}
       </div>

@@ -5,35 +5,30 @@
 const express = require('express');
 const router = express.Router();
 const { asyncHandler } = require('../middleware/errorHandler');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, adminOnly: requireAdmin } = require('../middleware/auth');
 const db = require('../utils/db');
 const { sendOrderStatusUpdate } = require('../utils/notifications');
+const { confirmManualPayment } = require('../services/manualPayment');
 
-// Middleware to check if user is admin
-const requireAdmin = async (req, res, next) => {
-    if (!req.user) {
-        return res.status(401).json({ error: 'Authentication required' });
-    }
-
-    const result = await db.query(
-        'SELECT is_admin FROM users WHERE id = $1',
-        [req.user.id]
-    );
-
-    if (result.rows.length === 0 || !result.rows[0].is_admin) {
-        return res.status(403).json({ error: 'Admin access required' });
-    }
-
-    next();
-};
+// Admin authorization is re-checked against users.is_admin by adminOnly.
+function pagination(query) {
+    const page = Number(query.page ?? 1);
+    const limit = Number(query.limit ?? 20);
+    const offset = (page - 1) * limit;
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(limit) ||
+        limit < 1 || limit > 100 || !Number.isSafeInteger(offset)) return null;
+    return { page, limit, offset };
+}
 
 // ===========================================
 // GET /api/admin/users
 // List all users (admin only)
 // ===========================================
 router.get('/users', authenticate, requireAdmin, asyncHandler(async (req, res) => {
-    const { page = 1, limit = 20, search = '' } = req.query;
-    const offset = (page - 1) * limit;
+    const paging = pagination(req.query);
+    const { search = '' } = req.query;
+    if (!paging || typeof search !== 'string') return res.status(400).json({ error: 'Invalid list options' });
+    const { page, limit, offset } = paging;
 
     let query = `
         SELECT id, email, first_name, last_name, phone, is_admin, created_at, updated_at
@@ -50,7 +45,7 @@ router.get('/users', authenticate, requireAdmin, asyncHandler(async (req, res) =
         countParams.push(`%${search}%`);
     }
 
-    query += ` ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    query += ` ORDER BY created_at DESC, id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     params.push(limit, offset);
 
     const [users, countResult] = await Promise.all([
@@ -75,7 +70,7 @@ router.get('/users/:id', authenticate, requireAdmin, asyncHandler(async (req, re
     const { id } = req.params;
 
     const result = await db.query(
-        `SELECT id, email, first_name, last_name, phone, role, created_at, updated_at
+        `SELECT id, email, first_name, last_name, phone, is_admin, created_at, updated_at
          FROM users WHERE id = $1`,
         [id]
     );
@@ -103,7 +98,13 @@ router.get('/users/:id', authenticate, requireAdmin, asyncHandler(async (req, re
 // ===========================================
 router.put('/users/:id', authenticate, requireAdmin, asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const { firstName, lastName, phone, isAdmin } = req.body;
+    const { firstName, lastName, phone, isAdmin, role } = req.body;
+    if (role !== undefined || (isAdmin !== undefined && typeof isAdmin !== 'boolean')) {
+        return res.status(400).json({ error: 'Use a boolean isAdmin value for role changes.' });
+    }
+    if (isAdmin !== undefined && String(id).toLowerCase() === String(req.user.id).toLowerCase()) {
+        return res.status(409).json({ error: 'You cannot change your own admin role.' });
+    }
 
     const result = await db.query(
         `UPDATE users
@@ -153,13 +154,15 @@ router.delete('/users/:id', authenticate, requireAdmin, asyncHandler(async (req,
 // List all orders (admin only)
 // ===========================================
 router.get('/orders', authenticate, requireAdmin, asyncHandler(async (req, res) => {
-    const { page = 1, limit = 20, status = '' } = req.query;
-    const offset = (page - 1) * limit;
+    const paging = pagination(req.query);
+    const { status = '' } = req.query;
+    if (!paging || typeof status !== 'string') return res.status(400).json({ error: 'Invalid list options' });
+    const { page, limit, offset } = paging;
 
     let query = `
         SELECT o.id, o.order_number, o.status, o.total, o.payment_method,
-               o.shipping_address, o.created_at,
-               u.email, u.first_name, u.last_name
+               o.payment_status, o.created_at, o.guest_name,
+               COALESCE(u.email, o.guest_email) AS email, u.first_name, u.last_name
         FROM orders o
         LEFT JOIN users u ON o.user_id = u.id
     `;
@@ -174,7 +177,7 @@ router.get('/orders', authenticate, requireAdmin, asyncHandler(async (req, res) 
         countParams.push(status);
     }
 
-    query += ` ORDER BY o.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    query += ` ORDER BY o.created_at DESC, o.id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     params.push(limit, offset);
 
     const [orders, countResult] = await Promise.all([
@@ -191,6 +194,17 @@ router.get('/orders', authenticate, requireAdmin, asyncHandler(async (req, res) 
     });
 }));
 
+router.post('/orders/:id/confirm-payment', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        const result = await confirmManualPayment(db, { id: req.params.id, adminId: req.user.id, body: req.body });
+        res.json(result);
+    } catch (error) {
+        if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+        throw error;
+    }
+}));
+
 // ===========================================
 // PUT /api/admin/orders/:id
 // Update order status (admin only)
@@ -199,14 +213,22 @@ router.put('/orders/:id', authenticate, requireAdmin, asyncHandler(async (req, r
     const { id } = req.params;
     const { status, notes } = req.body;
 
-    const validStatuses = ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled'];
-    if (status && !validStatuses.includes(status)) {
-        return res.status(400).json({ error: 'Invalid status' });
+    // Payment confirmation and cancellations have separate transactional paths.
+    // The admin operation can only advance fulfilment by one step, atomically.
+    const previous = new Map([
+        ['processing', 'confirmed'],
+        ['shipped', 'processing'],
+        ['delivered', 'shipped']
+    ]);
+    if (status === 'cancelled') {
+        return res.status(409).json({ error: 'Use the order cancellation action to check payment and restore stock.' });
     }
-
-    // Fetch old status before updating
-    const oldOrder = await db.query('SELECT status FROM orders WHERE id = $1', [id]);
-    const oldStatus = oldOrder.rows[0]?.status;
+    if (Object.keys(req.body).some(key => !['status', 'notes'].includes(key)) ||
+        (status !== undefined && !previous.has(status)) ||
+        (notes !== undefined && (typeof notes !== 'string' || notes.length > 2000)) ||
+        (notes === undefined && status === undefined)) {
+        return res.status(400).json({ error: 'Invalid fulfilment change.' });
+    }
 
     const result = await db.query(
         `UPDATE orders
@@ -214,24 +236,32 @@ router.put('/orders/:id', authenticate, requireAdmin, asyncHandler(async (req, r
              notes = COALESCE($2, notes),
              updated_at = NOW()
          WHERE id = $3
-         RETURNING *`,
-        [status, notes, id]
+           AND ($4::text IS NULL OR (
+             status::text = $4 AND (payment_status = 'paid'
+               OR (payment_method = 'cod' AND payment_status = 'pending_delivery'))
+           ))
+         RETURNING id, order_number, status, payment_status, payment_method, total,
+                   guest_phone, shipping_address, notes, updated_at`,
+        [status ?? null, notes ?? null, id, previous.get(status) ?? null]
     );
 
-    if (result.rows.length === 0) {
-        return res.status(404).json({ error: 'Order not found' });
+    if (!result.rows.length) {
+        const exists = await db.query('SELECT id FROM orders WHERE id = $1', [id]);
+        if (!exists.rows.length) return res.status(404).json({ error: 'Order not found' });
+        return res.status(409).json({ error: 'This change is unavailable. Refresh and check the order and payment status.' });
     }
 
-    const updatedOrder = result.rows[0];
-
-    // Send WhatsApp notification if status changed (fire-and-forget)
-    if (status && status !== oldStatus) {
-        sendOrderStatusUpdate(updatedOrder, status).catch(err =>
+    const order = result.rows[0];
+    if (status) {
+        sendOrderStatusUpdate(order, status).catch(err =>
             console.error('[Admin] Failed to send status notification:', err.message)
         );
     }
 
-    res.json({ order: updatedOrder, message: 'Order updated successfully' });
+    res.json({
+        order: { id: order.id, status: order.status, payment_status: order.payment_status, notes: order.notes, updated_at: order.updated_at },
+        message: 'Order updated successfully'
+    });
 }));
 
 // ===========================================
@@ -250,7 +280,7 @@ router.get('/stats', authenticate, requireAdmin, asyncHandler(async (req, res) =
         db.query(`
             SELECT COALESCE(SUM(total), 0) as total_revenue
             FROM orders
-            WHERE status NOT IN ('cancelled')
+            WHERE status <> 'cancelled' AND payment_status = 'paid'
         `)
     ]);
 

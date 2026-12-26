@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import { checkoutRequest, orderNumberPattern } from '../utils/checkout'
 
 const statusSteps = ['pending', 'confirmed', 'processing', 'shipped', 'delivered']
 const statusLabels = {
   pending: 'Order Placed',
+  awaiting_payment: 'Awaiting payment',
   confirmed: 'Confirmed',
   processing: 'Preparing',
   shipped: 'On the Way',
@@ -12,7 +14,8 @@ const statusLabels = {
 }
 
 function TrackOrder() {
-  const [orderNumber, setOrderNumber] = useState('')
+  const [params] = useSearchParams()
+  const [orderNumber, setOrderNumber] = useState(() => params.get('orderNumber') || '')
   const [order, setOrder] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -21,24 +24,24 @@ function TrackOrder() {
     e.preventDefault()
     setError('')
     setOrder(null)
+    const reference = orderNumber.trim().toUpperCase()
+    if (!orderNumberPattern.test(reference)) {
+      setError('Use the order number in your confirmation, for example UNI-260323-0001.')
+      return
+    }
     setLoading(true)
-
     try {
-      const res = await fetch(`/api/orders/track/${orderNumber.trim().toUpperCase()}`)
-      const data = await res.json()
-      if (!res.ok) {
-        setError(data.error || data.errors?.[0]?.msg || 'Order not found')
-      } else {
-        setOrder(data)
-      }
-    } catch {
-      setError('Network error. Please try again.')
+      const result = await checkoutRequest('orders/track/' + reference)
+      if (result?.orderNumber !== reference || !result.status) throw new Error('Could not verify the order. Please try again.')
+      setOrder(result)
+    } catch (error) {
+      setError(error.message || 'Network error. Please try again.')
     } finally {
       setLoading(false)
     }
   }
 
-  const currentStepIndex = order ? statusSteps.indexOf(order.status) : -1
+  const currentStepIndex = order ? statusSteps.indexOf(order.status === 'awaiting_payment' ? 'pending' : order.status) : -1
 
   return (
     <>
@@ -62,9 +65,11 @@ function TrackOrder() {
             <input
               type="text"
               value={orderNumber}
-              onChange={(e) => setOrderNumber(e.target.value)}
+              aria-label="Order number"
+              disabled={loading}
+              onChange={e => { setOrderNumber(e.target.value); setOrder(null); setError('') }}
               placeholder="UNI-260323-0001"
-              style={{ flex: 1, padding: '14px 20px', border: '1px solid var(--border)', borderRadius: '8px', fontSize: '15px' }}
+              style={{ flex: 1, minWidth: 0, padding: '14px 20px', border: '1px solid var(--border)', borderRadius: '8px', fontSize: '15px' }}
               required
             />
             <button type="submit" className="btn-shop" style={{ padding: '14px 25px' }} disabled={loading}>
@@ -73,7 +78,7 @@ function TrackOrder() {
           </form>
 
           {error && (
-            <div style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
+            <div role="alert" style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
               {error}
             </div>
           )}
@@ -91,19 +96,21 @@ function TrackOrder() {
                 </div>
               </div>
 
+              <p role="status">{statusLabels[order.status] || order.status.replaceAll('_', ' ')}</p>
+              {order.paymentStatus && <p>Payment · {order.paymentStatus.replaceAll('_', ' ')}</p>}
               {order.status === 'cancelled' ? (
                 <div style={{ textAlign: 'center', padding: '20px', background: '#fdf2f2', borderRadius: '8px' }}>
                   <i className="fas fa-times-circle" style={{ fontSize: '32px', color: '#dc3545', marginBottom: '10px' }}></i>
                   <p style={{ fontWeight: '600', color: '#dc3545' }}>Order Cancelled</p>
                 </div>
-              ) : (
+              ) : currentStepIndex >= 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', position: 'relative', margin: '20px 0' }}>
                   {/* Progress line */}
                   <div style={{ position: 'absolute', top: '15px', left: '25px', right: '25px', height: '3px', background: 'var(--border-light)' }}>
                     <div style={{ width: `${Math.max(0, currentStepIndex) / (statusSteps.length - 1) * 100}%`, height: '100%', background: 'var(--muted-gold)', transition: 'width 0.5s' }}></div>
                   </div>
                   {statusSteps.map((step, i) => (
-                    <div key={step} style={{ textAlign: 'center', position: 'relative', zIndex: 1, flex: 1 }}>
+                    <div key={step} style={{ textAlign: 'center', position: 'relative', zIndex: 1, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                       <div style={{
                         width: '32px', height: '32px', borderRadius: '50%', margin: '0 auto 8px',
                         background: i <= currentStepIndex ? 'var(--muted-gold)' : 'var(--border-light)',
@@ -120,10 +127,10 @@ function TrackOrder() {
                 </div>
               )}
 
-              {order.deliveryDate && (
+              {order.deliveryDate && order.status !== 'cancelled' && (
                 <div style={{ marginTop: '20px', padding: '15px', background: 'var(--cream-bg)', borderRadius: '8px', fontSize: '14px' }}>
                   <i className="fas fa-calendar" style={{ color: 'var(--muted-gold)', marginRight: '8px' }}></i>
-                  Expected delivery: <strong>{order.deliveryDate}</strong>
+                  Expected delivery: <strong>{String(order.deliveryDate).slice(0, 10)}</strong>
                   {order.deliveryTimeSlot && <span> ({order.deliveryTimeSlot})</span>}
                 </div>
               )}

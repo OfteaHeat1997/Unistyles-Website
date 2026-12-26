@@ -10,9 +10,10 @@ import { useAuth } from '../contexts/AuthContext'
 
 function Profile() {
   const navigate = useNavigate()
-  const { user, logout, updateProfile } = useAuth()
+  const { user, logout, updateProfile, token } = useAuth()
   const [activeTab, setActiveTab] = useState('profile')
   const [orders, setOrders] = useState([])
+  const [ordersError, setOrdersError] = useState(false)
   const [ordersLoading, setOrdersLoading] = useState(false)
   const [editing, setEditing] = useState(false)
   const [formData, setFormData] = useState({
@@ -49,8 +50,8 @@ function Profile() {
 
   const fetchOrders = async () => {
     setOrdersLoading(true)
+    setOrdersError(false)
     try {
-      const token = localStorage.getItem('token')
       const response = await fetch('/api/users/orders', {
         headers: {
           'Authorization': `Bearer ${token}`
@@ -59,18 +60,20 @@ function Profile() {
 
       if (response.ok) {
         const data = await response.json()
-        setOrders(data.orders || [])
-      }
+        if (!Array.isArray(data.orders)) throw new Error('Orders unavailable')
+        setOrders(data.orders)
+      } else setOrdersError(true)
     } catch (error) {
-      console.error('Failed to fetch orders:', error)
+      setOrdersError(true)
     } finally {
       setOrdersLoading(false)
     }
   }
 
   const handleLogout = async () => {
-    await logout()
-    navigate('/')
+    const confirmed = await logout()
+    if (confirmed) navigate('/')
+    else navigate('/login', { state: { notice: 'Signed out here. Remote sign-out could not be confirmed.' } })
   }
 
   const handleProfileUpdate = async (e) => {
@@ -106,7 +109,6 @@ function Profile() {
     }
 
     try {
-      const token = localStorage.getItem('token')
       const response = await fetch('/api/users/password', {
         method: 'PUT',
         headers: {
@@ -165,7 +167,7 @@ function Profile() {
 
       <section style={{ padding: '40px 0', background: 'var(--cream-bg)', minHeight: '70vh' }}>
         <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: '30px' }}>
+          <div className="profile-layout" style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: '30px' }}>
             {/* Sidebar */}
             <div>
               <div style={{ background: 'var(--white)', padding: '25px', borderRadius: '10px', marginBottom: '20px' }}>
@@ -417,7 +419,7 @@ function Profile() {
                     <div style={{ textAlign: 'center', padding: '40px' }}>
                       <p>Loading orders...</p>
                     </div>
-                  ) : orders.length === 0 ? (
+                  ) : ordersError ? <p role="alert">Could not load orders. <button onClick={fetchOrders}>Try again</button></p> : orders.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '40px' }}>
                       <p style={{ color: 'var(--dark-warmth)', marginBottom: '20px' }}>You haven't placed any orders yet.</p>
                       <Link to="/" className="btn-shop">Start Shopping</Link>
@@ -434,6 +436,7 @@ function Profile() {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                             <div>
                               <h4 style={{ marginBottom: '5px' }}>Order #{order.orderNumber}</h4>
+                              <Link to={'/track-order?orderNumber=' + encodeURIComponent(order.orderNumber)}>Track order</Link>
                               <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>
                                 {formatDate(order.createdAt)}
                               </p>
@@ -454,7 +457,7 @@ function Profile() {
                           <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '15px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                               <span style={{ color: 'var(--dark-warmth)' }}>
-                                {order.items?.length || 0} item(s)
+                                {order.itemCount ?? order.items?.length ?? 0} item(s)
                               </span>
                               <span style={{ fontWeight: '600' }}>
                                 XCG {order.total?.toFixed(2) || '0.00'}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
 import { useCategories } from '../hooks/useProducts'
@@ -6,6 +6,14 @@ import { useAuth } from '../contexts/AuthContext'
 import CartSidebar from './CartSidebar'
 import AnimatedLogo from './AnimatedLogo'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
+import { storeCategories, storeBrands } from './storeNavigation'
+import './StoreHeader.css'
+
+const brands = storeBrands()
+
+function MenuLinks({ links }) {
+  return links.map(({ link, name }) => <li key={link}><Link to={link}>{name}</Link></li>)
+}
 
 function Header() {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -14,262 +22,165 @@ function Header() {
   const [activeMenu, setActiveMenu] = useState(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const header = useRef(null)
+  const hovered = useRef(null)
+  const mobileToggle = useRef(null)
+  const searchTrigger = useRef(null)
   const navigate = useNavigate()
-
   const location = useLocation()
+  const { isAuthenticated } = useAuth()
+  const { data } = useCategories()
+  const categories = storeCategories(data)
+  const accessories = categories.find(c => c.group === 'Accessories')
+  const groups = ['Lingerie', 'Beauty'].map(name => {
+    const items = categories.filter(c => c.group === name)
+    const extras = name === 'Lingerie'
+      ? [{link: '/brand/leonisa', name: 'Leonisa'}, {link: '/faq', name: 'Sizing & ordering help'}]
+      : []
+    return { name, items, extras }
+  }).filter(group => group.items.length)
 
-  // Auth context
-  const { user, isAuthenticated, logout } = useAuth()
-
-  // Close mobile menu on route change
   useEffect(() => {
     setMenuOpen(false)
     setActiveMenu(null)
     setSearchOpen(false)
-  }, [location.pathname])
+    setSearchQuery('')
+  }, [location.key])
 
-  // Fetch categories from Strapi (with fallback to local data)
-  const { data: categories } = useCategories({ showInMenu: true })
-
-  // Group categories by breadcrumb for mega menu
-  const categoryGroups = useMemo(() => {
-    if (!categories) return { lingerie: [], beauty: [], accessories: [] }
-
-    return {
-      lingerie: categories.filter(c => c.breadcrumb === 'Lingerie'),
-      beauty: categories.filter(c => c.breadcrumb === 'Beauty'),
-      accessories: categories.filter(c => c.breadcrumb === 'Accessories')
-    }
-  }, [categories])
+  useEffect(() => cartStore.subscribe(() => setCartCount(cartStore.getItemCount())), [])
 
   useEffect(() => {
-    const unsubscribe = cartStore.subscribe(() => {
-      setCartCount(cartStore.getItemCount())
-    })
-    return unsubscribe
-  }, [])
-
-  // Close menu when clicking outside or pressing Escape
-  useEffect(() => {
-    const handleClick = () => setActiveMenu(null)
-    const handleEscape = (e) => {
-      if (e.key === 'Escape') {
-        setActiveMenu(null)
-        setMenuOpen(false)
-        setSearchOpen(false)
-      }
+    if (!activeMenu && !menuOpen && !searchOpen) return
+    const dismissOutside = event => {
+      if (!event.target.closest('.main-header .has-dropdown')) setActiveMenu(null)
+      if (!event.target.closest('#mobile-menu, .main-header .mobile-toggle')) setMenuOpen(false)
+      if (!event.target.closest('.main-header .store-search')) setSearchOpen(false)
     }
-    if (activeMenu || menuOpen || searchOpen) {
-      document.addEventListener('click', handleClick)
-      document.addEventListener('keydown', handleEscape)
-      return () => {
-        document.removeEventListener('click', handleClick)
-        document.removeEventListener('keydown', handleEscape)
-      }
+    const escape = event => {
+      if (event.key !== 'Escape') return
+      if (menuOpen) mobileToggle.current?.focus()
+      if (searchOpen) searchTrigger.current?.focus()
+      if (activeMenu) header.current?.querySelector('[aria-expanded="true"].nav-link')?.focus()
+      setActiveMenu(null)
+      setMenuOpen(false)
+      setSearchOpen(false)
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('focusin', dismissOutside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('focusin', dismissOutside)
+      document.removeEventListener('keydown', escape)
     }
   }, [activeMenu, menuOpen, searchOpen])
 
+  function submitSearch(event) {
+    event.preventDefault()
+    const query = searchQuery.trim()
+    if (query.length < 2) {
+      const field = event.currentTarget.elements.q
+      field.setCustomValidity('Enter at least two characters.')
+      field.reportValidity()
+      return
+    }
+    navigate('/search?q=' + encodeURIComponent(query))
+  }
+
   return (
     <>
-      {/* Announcement Bar */}
       <div className="announcement-bar">
-        <p>Free delivery in Curacao on orders over XCG 80</p>
+        <p><Link to="/shipping">Curaçao delivery · Check fees and free delivery by area</Link></p>
       </div>
-
-      {/* Main Header - Sticky */}
-      <header className="main-header">
+      <header className="main-header" ref={header}>
         <div className="header-inner">
-          {/* Logo - Left */}
-          <Link to="/" className="logo">
-            <AnimatedLogo />
-          </Link>
-
-          {/* Navigation - Center */}
+          <Link to="/" className="logo" aria-label="UniStyles home"><AnimatedLogo /></Link>
           <nav className="main-nav" aria-label="Main navigation">
-            <ul className="nav-list" role="menubar">
-              <li role="none">
-                <NavLink to="/" className={({ isActive }) => isActive ? 'active' : ''} role="menuitem">
-                  Home
-                </NavLink>
-              </li>
-
-              {/* Lingerie - Mega Menu */}
-              <li
-                className="has-dropdown"
-                role="none"
-                onMouseEnter={() => setActiveMenu('lingerie')}
-                onMouseLeave={() => setActiveMenu(null)}
-              >
-                <span className="nav-link" role="menuitem" aria-haspopup="true" aria-expanded={activeMenu === 'lingerie'}
-                  tabIndex={0} onKeyDown={e => e.key === 'Enter' && setActiveMenu(activeMenu === 'lingerie' ? null : 'lingerie')}>
-                  Lingerie
-                  <svg width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
-                    <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                  </svg>
-                </span>
-
-                <div className={`mega-menu ${activeMenu === 'lingerie' ? 'active' : ''}`} role="menu" aria-label="Lingerie submenu">
-                  <div className="mega-menu-inner">
-                    <div className="mega-col">
-                      <h4>Shop by Category</h4>
-                      <ul>
-                        <li><Link to="/bras">Bras</Link></li>
-                        <li><Link to="/panties">Panties</Link></li>
-                        <li><Link to="/shapewear">Shapewear</Link></li>
-                      </ul>
-                    </div>
-                    <div className="mega-col">
-                      <h4>Featured</h4>
-                      <ul>
-                        <li><Link to="/bras?filter=new">New Arrivals</Link></li>
-                        <li><Link to="/bras?filter=bestseller">Bestsellers</Link></li>
-                      </ul>
-                    </div>
-                    <div className="mega-col mega-featured">
-                      <div className="mega-brand-card">
-                        <img src="/images/LEONISA_HD_07.jpg" alt="Leonisa" />
-                        <div className="mega-brand-info">
-                          <span>Featured Brand</span>
-                          <strong>LEONISA</strong>
-                        </div>
+            <ul className="nav-list">
+              <li><NavLink to="/">Home</NavLink></li>
+              {groups.map(({name, items, extras}) => (
+                <li className="has-dropdown" key={name}
+                  onPointerEnter={event => {
+                    if (event.pointerType === 'mouse' && !header.current.contains(document.activeElement)) {
+                      hovered.current = name
+                      setActiveMenu(name)
+                    }
+                  }}
+                  onPointerLeave={event => {
+                    if (event.pointerType === 'mouse' && !event.currentTarget.contains(document.activeElement)) setActiveMenu(null)
+                  }}
+                  onBlur={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) setActiveMenu(null)
+                  }}>
+                  <button type="button" className="nav-link" aria-expanded={activeMenu === name}
+                    aria-controls={'nav-' + name} onClick={event => {
+                      const openedByHover = event.detail && hovered.current === name
+                      hovered.current = null
+                      setActiveMenu(activeMenu === name && !openedByHover ? null : name)
+                    }}>
+                    {name}
+                    <svg width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
+                      <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    </svg>
+                  </button>
+                  <div id={'nav-' + name} className={activeMenu === name ? 'mega-menu active' : 'mega-menu'} hidden={activeMenu !== name}>
+                    <div className="mega-menu-inner">
+                      <div className="mega-col">
+                        <h4>Shop by Category</h4>
+                        <ul><MenuLinks links={items} /></ul>
                       </div>
+                      {extras.length > 0 && <div className="mega-col">
+                        <h4>Explore</h4>
+                        <ul><MenuLinks links={extras} /></ul>
+                      </div>}
+                      {name === 'Lingerie' ? (
+                        <div className="mega-col mega-featured">
+                          <Link className="mega-brand-card" to="/brand/leonisa">
+                            <img src="/images/LEONISA_HD_07.jpg" alt="" loading="lazy" />
+                            <div className="mega-brand-info"><span>Featured Brand</span><strong>LEONISA</strong></div>
+                          </Link>
+                        </div>
+                      ) : (
+                        <div className="mega-col">
+                          <h4>Brands</h4>
+                          <ul><MenuLinks links={brands.filter(b => b.id !== 'leonisa')} /></ul>
+                        </div>
+                      )}
                     </div>
                   </div>
-                </div>
-              </li>
-
-              {/* Beauty - Mega Menu */}
-              <li
-                className="has-dropdown"
-                role="none"
-                onMouseEnter={() => setActiveMenu('beauty')}
-                onMouseLeave={() => setActiveMenu(null)}
-              >
-                <span className="nav-link" role="menuitem" aria-haspopup="true" aria-expanded={activeMenu === 'beauty'}
-                  tabIndex={0} onKeyDown={e => e.key === 'Enter' && setActiveMenu(activeMenu === 'beauty' ? null : 'beauty')}>
-                  Beauty
-                  <svg width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
-                    <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                  </svg>
-                </span>
-
-                <div className={`mega-menu ${activeMenu === 'beauty' ? 'active' : ''}`} role="menu" aria-label="Beauty submenu">
-                  <div className="mega-menu-inner">
-                    <div className="mega-col">
-                      <h4>Fragrances</h4>
-                      <ul>
-                        <li><Link to="/perfume">All Fragrances</Link></li>
-                        <li><Link to="/perfume?gender=women">For Her</Link></li>
-                        <li><Link to="/perfume?gender=men">For Him</Link></li>
-                      </ul>
-                    </div>
-                    <div className="mega-col">
-                      <h4>Skincare</h4>
-                      <ul>
-                        <li><Link to="/cremas">Creams & Lotions</Link></li>
-                        <li><Link to="/bloqueador">Sunscreen</Link></li>
-                        <li><Link to="/limpieza-facial">Facial Care</Link></li>
-                      </ul>
-                    </div>
-                    <div className="mega-col">
-                      <h4>Personal Care</h4>
-                      <ul>
-                        <li><Link to="/desodorantes">Deodorants & Talcos</Link></li>
-                      </ul>
-                    </div>
-                    <div className="mega-col">
-                      <h4>Brands</h4>
-                      <ul>
-                        <li><Link to="/brand/lbel">L'BEL</Link></li>
-                        <li><Link to="/brand/esika">ESIKA</Link></li>
-                        <li><Link to="/brand/yanbal">YANBAL</Link></li>
-                        <li><Link to="/brand/cyzone">CYZONE</Link></li>
-                        <li><Link to="/brand/leonisa">LEONISA</Link></li>
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              </li>
-
-              <li role="none">
-                <NavLink to="/accesorios" role="menuitem">Accessories</NavLink>
-              </li>
-
-              <li role="none">
-                <NavLink to="/about" role="menuitem">About</NavLink>
-              </li>
+                </li>
+              ))}
+              {accessories && <li><NavLink to={accessories.link}>Accessories</NavLink></li>}
+              <li><NavLink to="/about">About</NavLink></li>
             </ul>
           </nav>
-
-          {/* Actions - Right */}
           <div className="header-actions">
-            {/* Search */}
-            {searchOpen ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  if (searchQuery.trim().length >= 2) {
-                    navigate(`/search?q=${encodeURIComponent(searchQuery.trim())}`)
-                    setSearchOpen(false)
-                    setSearchQuery('')
-                  }
-                }}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-              >
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search..."
-                  autoFocus
-                  style={{
-                    width: '160px', padding: '6px 12px', border: '1px solid var(--border)',
-                    borderRadius: '4px', fontSize: '13px', outline: 'none'
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => { setSearchOpen(false); setSearchQuery('') }}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '16px', color: 'var(--charcoal)' }}
-                >
-                  <i className="fas fa-times"></i>
-                </button>
-              </form>
-            ) : (
-              <button
-                className="action-icon"
-                onClick={() => setSearchOpen(true)}
-                aria-label="Search"
-              >
+            <div className="store-search">
+              <button type="button" ref={searchTrigger} className="action-icon" aria-label="Search"
+                aria-expanded={searchOpen} aria-controls="header-search" onClick={() => setSearchOpen(!searchOpen)}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <circle cx="11" cy="11" r="8"/>
-                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
                 </svg>
               </button>
-            )}
+              <form id="header-search" role="search" hidden={!searchOpen} onSubmit={submitSearch}>
+                {searchOpen && <input autoFocus type="search" name="q" required minLength={2} maxLength={150}
+                  value={searchQuery} aria-label="Search products" placeholder="Search products"
+                  onChange={event => {event.target.setCustomValidity(''); setSearchQuery(event.target.value)}} />}
+                <button type="submit">Search</button>
+                <button type="button" aria-label="Close search" onClick={() => {
+                  setSearchOpen(false)
+                  setSearchQuery('')
+                  searchTrigger.current?.focus()
+                }}>×</button>
+              </form>
+            </div>
 
-            {isAuthenticated ? (
-              <>
-                <div className="user-menu-container" style={{ position: 'relative' }}>
-                  <Link to="/profile" className="action-icon user-link" aria-label="Account" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-                      <circle cx="12" cy="7" r="4"/>
-                    </svg>
-                    <span className="user-name" style={{ fontSize: '13px', fontWeight: '500' }}>
-                      {user?.firstName || 'Account'}
-                    </span>
-                  </Link>
-                </div>
-              </>
-            ) : (
-              <Link to="/login" className="action-icon" aria-label="Account">
+            <Link to={isAuthenticated ? '/profile' : '/login'} className="action-icon" aria-label="Account">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
                   <circle cx="12" cy="7" r="4"/>
                 </svg>
-              </Link>
-            )}
+            </Link>
 
             <a
               href={getGeneralInquiryUrl()}
@@ -286,7 +197,7 @@ function Header() {
             <button
               className="action-icon cart-icon"
               onClick={() => setCartOpen(true)}
-              aria-label="Cart"
+              aria-label={cartCount ? `Cart, ${cartCount} ${cartCount === 1 ? 'item' : 'items'}` : 'Cart'}
             >
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                 <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/>
@@ -299,6 +210,7 @@ function Header() {
             {/* Mobile Menu Toggle */}
             <button
               className={`mobile-toggle ${menuOpen ? 'active' : ''}`}
+              ref={mobileToggle}
               onClick={() => setMenuOpen(!menuOpen)}
               aria-label={menuOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={menuOpen}
@@ -311,34 +223,26 @@ function Header() {
           </div>
         </div>
 
-        {/* Mobile Menu */}
-        <div className={`mobile-menu ${menuOpen ? 'active' : ''}`} role="dialog" aria-label="Mobile navigation" aria-hidden={!menuOpen}>
+        <div id="mobile-menu" className={menuOpen ? 'mobile-menu active' : 'mobile-menu'} hidden={!menuOpen}>
           <nav className="mobile-nav" aria-label="Mobile navigation">
-            <Link to="/" onClick={() => setMenuOpen(false)}>Home</Link>
-
-            <div className="mobile-group">
-              <span className="mobile-group-title">Lingerie</span>
-              <Link to="/bras" onClick={() => setMenuOpen(false)}>Bras</Link>
-              <Link to="/panties" onClick={() => setMenuOpen(false)}>Panties</Link>
-              <Link to="/shapewear" onClick={() => setMenuOpen(false)}>Shapewear</Link>
-            </div>
-
-            <div className="mobile-group">
-              <span className="mobile-group-title">Beauty</span>
-              <Link to="/perfume" onClick={() => setMenuOpen(false)}>Fragrances</Link>
-              <Link to="/cremas" onClick={() => setMenuOpen(false)}>Skincare</Link>
-              <Link to="/bloqueador" onClick={() => setMenuOpen(false)}>Sunscreen</Link>
-              <Link to="/limpieza-facial" onClick={() => setMenuOpen(false)}>Facial Care</Link>
-              <Link to="/desodorantes" onClick={() => setMenuOpen(false)}>Personal Care</Link>
-            </div>
-
-            <Link to="/accesorios" onClick={() => setMenuOpen(false)}>Accessories</Link>
-            <Link to="/about" onClick={() => setMenuOpen(false)}>About Us</Link>
+            <Link to="/">Home</Link>
+            {groups.map(({name, items, extras}) => (
+              <div className="mobile-group" key={name}>
+                <span className="mobile-group-title">{name}</span>
+                {[...items, ...extras].map(item => <Link key={item.link} to={item.link}>{item.name}</Link>)}
+              </div>
+            ))}
+            {accessories && <Link to={accessories.link}>Accessories</Link>}
+            <details className="mobile-group">
+              <summary className="mobile-group-title">Shop by brand</summary>
+              {brands.map(brand => <Link key={brand.id} to={brand.link}>{brand.name}</Link>)}
+            </details>
+            <Link to="/about">About Us</Link>
+            <Link to="/contact">Contact Us</Link>
+            <Link to="/shipping">Shipping & Delivery</Link>
           </nav>
         </div>
       </header>
-
-      {/* Cart Sidebar */}
       <CartSidebar isOpen={cartOpen} onClose={() => setCartOpen(false)} />
     </>
   )

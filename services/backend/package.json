@@ -5,6 +5,7 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
+    "test": "node --test",
     "dev": "nodemon src/index.js",
     "db:init": "node -e \"require('./src/utils/db').query('SELECT 1').then(() => console.log('DB connected')).catch(console.error)\"",
     "db:migrate": "node ../database/migrate.js"
