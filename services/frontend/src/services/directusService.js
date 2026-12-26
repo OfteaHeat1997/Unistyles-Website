@@ -53,7 +53,7 @@ function transformProduct(p) {
     price: p.price != null ? parseFloat(p.price) : null,
     compareAtPrice: p.compare_at_price != null ? parseFloat(p.compare_at_price) : null,
     legacyImage: p.legacy_image,
-    image: assetUrl(p.image) || p.legacy_image || '/images/placeholder.jpg',
+    image: assetUrl(p.image) || p.legacy_image || '/images/photo-pending.svg',
     gallery: Array.isArray(p.gallery)
       ? p.gallery.map(assetUrl).filter(Boolean)
       : [],

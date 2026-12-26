@@ -85,7 +85,7 @@ function Home() {
       return categories.slice(0, 8).map(cat => ({
         slug: cat.slug,
         name: categoryConfig[cat.slug]?.label || cat.name,
-        image: cat.image || categoryConfig[cat.slug]?.image || '/images/placeholder.jpg'
+        image: cat.image || categoryConfig[cat.slug]?.image || '/images/photo-pending.svg'
       }))
     }
     // Fallback to config-based categories (first 8)
@@ -102,7 +102,7 @@ function Home() {
       return brands.filter(b => b.featured !== false).slice(0, 5).map(brand => ({
         name: brand.name,
         category: brandConfig[brand.name]?.category || brand.description || 'Premium Products',
-        logo: brandConfig[brand.name]?.logo || '/images/placeholder.jpg',
+        logo: brandConfig[brand.name]?.logo || '/images/photo-pending.svg',
         link: brandConfig[brand.name]?.link || '/'
       }))
     }

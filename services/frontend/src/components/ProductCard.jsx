@@ -39,7 +39,7 @@ function ProductCard({ product }) {
   return (
     <Link to={`/product/${id}`} className="product-card card-lift" aria-label={`${name} - XCG ${price}`}>
       <div className="product-image">
-        <img src={image || '/images/placeholder.jpg'} alt={`${name}${brand ? ` by ${typeof brand === 'object' ? brand.name : brand}` : ''}`} loading="lazy" />
+        <img src={image || '/images/photo-pending.svg'} alt={`${name}${brand ? ` by ${typeof brand === 'object' ? brand.name : brand}` : ''}`} loading="lazy" />
         {badge && (
           <span className={`product-badge ${badge.toLowerCase().replace(' ', '-')}`}>
             {badge}
