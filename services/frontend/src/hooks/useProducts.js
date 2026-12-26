@@ -100,7 +100,8 @@ export function useProducts(options = {}) {
       return fetchProducts({ category, brand, featured, limit, page });
     },
     enabled,
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    // Recheck stock and Directus photos when returning from a product.
+    staleTime: category ? 0 : 5 * 60 * 1000,
     gcTime: 30 * 60 * 1000 // 30 minutes (formerly cacheTime)
   });
 }

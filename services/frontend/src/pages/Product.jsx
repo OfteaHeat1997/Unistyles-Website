@@ -1,6 +1,6 @@
 import ProductGallery from '../components/BraGallery'
 import { changeBraVariant, coverColor, getBraViews, initialBraVariant } from '../utils/braGallery'
-import { availableBraVariants, compareSizes, normalizeBraColor, normalizeBraSize } from '../utils/braFilters'
+import { availableBraVariants, compareSizes, normalizeBraColor, normalizeBraSize, soldOutBraColors } from '../utils/braFilters'
 import ProductImage from '../components/ProductImage'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import { useState, useEffect, useMemo } from 'react'
@@ -43,7 +43,10 @@ function Product() {
     ? initialBraVariant(product, braVariants, normalizeBraSize(filters.get('size')), filters.get('color'))
     : undefined
   const selectedSize = isBra ? chosenVariant?.size || '' : otherSize
-  const selectedColor = isBra ? chosenVariant?.color || '' : otherColor
+  const soldColors = isBra ? soldOutBraColors(product, braVariants) : []
+  // Links to a sold-out color must keep its own photo and never select a different SKU.
+  const soldColor = soldColors.find(color => normalizeBraColor(color) === normalizeBraColor(filters.get('color')))
+  const selectedColor = isBra ? chosenVariant?.color || soldColor || '' : otherColor
   const categoryPath = categorySlug === 'colonias' ? 'perfume' : categorySlug
 
   // Fetch related products from same category
@@ -153,7 +156,7 @@ function Product() {
     : ['panties', 'shapewear'].includes(categorySlug) ? ['S', 'M', 'L', 'XL', 'XXL'] : []
   const colors = isBra ? [...new Map(braVariants.filter(v => v.color)
     .map(v => [normalizeBraColor(v.color), v.color])).values()] : product.color ? [product.color] : []
-  const referenceOnly = isBra && colors.length > 1 && !coverColor(product) && !!selectedColor &&
+  const referenceOnly = isBra && colors.length + soldColors.length > 1 && !coverColor(product) && !!selectedColor &&
     !product.galleryViews?.some(photo => normalizeBraColor(photo.color) === normalizeBraColor(selectedColor))
   const selectVariant = choice => {
     const next = changeBraVariant(braVariants, chosenVariant, choice)
@@ -192,10 +195,10 @@ function Product() {
         <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: showGallery ? '24px 60px' : '60px', alignItems: 'start' }}>
             <div style={{ minWidth: 0 }}>
-              {isBra && colors.length > 0 && (
+              {isBra && (colors.length > 0 || soldColors.length > 0) && (
                 <div className="bh-colors" role="group" aria-label="Choose a color">
                   <p aria-live="polite">
-                    <strong>Color</strong> {selectedColor}
+                    <strong>Color</strong> {selectedColor}{soldColor && ' · Out of stock'}
                     {selectedSize && <> · Size {selectedSize}</>}
                   </p>
                   <div className="bh-color-options">
@@ -206,6 +209,11 @@ function Product() {
                         {Object.hasOwn(swatches, normalizeBraColor(color)) &&
                           <span aria-hidden="true" className="bh-swatch" style={{ backgroundColor: swatches[normalizeBraColor(color)] }} />}
                         {color}
+                      </button>
+                    ))}
+                    {soldColors.map(color => (
+                      <button key={color} type="button" disabled>
+                        <span>{color}</span> · Out of stock
                       </button>
                     ))}
                   </div>
@@ -221,7 +229,7 @@ function Product() {
                 {/* Stock badge */}
                 {unavailable && (
                   <div style={{ position: 'absolute', top: '15px', left: '15px', background: '#dc3545', color: '#fff', padding: '6px 14px', borderRadius: '4px', fontSize: '12px', fontWeight: '600' }}>
-                    {isBra && braVariants.length ? 'Select an available size and color' : 'Out of Stock'}
+                    {isBra && !soldColor && braVariants.length ? 'Select an available size and color' : 'Out of Stock'}
                   </div>
                 )}
                 {product.badge && (
@@ -377,7 +385,7 @@ function Product() {
                 >
                   {unavailable ? 'Out of Stock' : 'Add to Cart'}
                 </button>
-                <a
+                {(!isBra || !unavailable) && <a
                   href={whatsappUrl}
                   className="btn-whatsapp"
                   target="_blank"
@@ -386,7 +394,7 @@ function Product() {
                 >
                   <i className="fab fa-whatsapp"></i>
                   Order via WhatsApp
-                </a>
+                </a>}
               </div>
 
               {/* Product Attributes — Fragrance notes, skincare info, etc. */}

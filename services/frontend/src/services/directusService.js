@@ -167,7 +167,7 @@ export async function fetchProducts(options = {}) {
   const seen = new Set();
   let total;
   while (true) {
-    const res = await fetch(buildUrl('/products', params));
+    const res = await fetch(buildUrl('/products', params), category ? { cache: 'no-store' } : undefined);
     if (!res.ok) throw new Error('Failed to fetch products: ' + res.status);
     const data = await parseJsonResponse(res);
     if (!Array.isArray(data.data)) throw new Error('Invalid product response');

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { braCard, braListing } from './braListing.js'
+import { braCard, braListing, readBraFilters, writeBraFilters } from './braListing.js'
 
 const sku = (size, color, stockQuantity = 1) => ({ size, color, stockQuantity, inStock: stockQuantity > 0 })
 const base = {
@@ -16,6 +16,32 @@ const black = { ...base, id: 4, ref: 'REF 011654C', variants: [sku('38C', 'NEGRO
 const letters = { ...base, id: 27, ref: 'REF 091174', variants: [sku(' XL ', 'NEGRO'), sku('2XL', 'NEGRO')] }
 const sold = { ...base, id: 9, ref: 'REF 011968', inStock: false }
 const catalog = [base, print, black, letters, sold]
+
+test('refresh and Back restore the right 011654 C and keep its color visible without a photo', () => {
+  const search = new URLSearchParams('size=38+c&color=BEIGE++ESTAMPADO&reference=011654+C&group=c')
+  const filters = readBraFilters(search)
+  assert.deepEqual(filters, { reference: '011654 C', size: '38C', color: 'BEIGE ESTAMPADO', group: 'C' })
+  assert.deepEqual(braListing(catalog, filters).products, [print])
+  const card = braCard({ ...print, galleryViews: [], image: null }, filters)
+  assert.equal(card.color, 'BEIGE ESTAMPADO')
+  assert.equal(card.preview, undefined)
+  assert.equal(card.link, '/product/3?size=38C&color=BEIGE+ESTAMPADO')
+  const next = readBraFilters(writeBraFilters(search, { ...filters, color: 'NEGRO' }))
+  assert.deepEqual(braListing(catalog, next).products, [black])
+  assert.equal(braCard(black, next).preview, '/assets/negro')
+})
+
+test('URL filters round trip, clear safely and preserve unrelated parameters', () => {
+  const initial = new URLSearchParams('utm_source=store&size=36B')
+  const filters = { group: 'letters', size: 'XL', brand: ['Leonisa', 'Other'], style: ['Push-Up'],
+    min: '0', max: '120', sort: 'price-low', show: 18 }
+  const query = writeBraFilters(initial, filters)
+  assert.deepEqual(readBraFilters(query), filters)
+  assert.equal(initial.get('size'), '36B')
+  assert.equal(writeBraFilters(query, { show: 9, sort: 'bestselling' }).toString(), 'utm_source=store')
+  assert.deepEqual(readBraFilters(new URLSearchParams('show=-9&sort=bad&min=abc')), {})
+  assert.deepEqual(braListing(catalog, readBraFilters(new URLSearchParams('size=368C'))).products, [])
+})
 
 test('reference search retains suffixes, tolerates spacing and finds sold-out references', () => {
   for (const reference of ['011654C', '011654 c', 'Ref. 011654  C']) {

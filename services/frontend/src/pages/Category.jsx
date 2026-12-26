@@ -1,11 +1,11 @@
 import ProductImage from '../components/ProductImage'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Fragment, useState, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useProductsByCategory, useCategory } from '../hooks/useProducts'
 import QuickViewModal from '../components/QuickViewModal'
 import { normalizeBraColor } from '../utils/braFilters'
-import { braCard, braListing, groupLabel } from './braListing'
+import { braCard, braListing, groupLabel, readBraFilters, writeBraFilters } from './braListing'
 import './BraFilters.css'
 
 // Map breadcrumb names to their first category link
@@ -47,31 +47,40 @@ function Category({ category }) {
   return <CategoryListing key={category} category={category} />
 }
 
+const none = []
+const brandOf = product => typeof product.brand === 'object' ? product.brand?.name : product.brand
+
 function CategoryListing({ category }) {
   const isBras = category === 'bras'
   const ExtraFilters = isBras ? 'details' : Fragment
-  const [braFilters, setBraFilters] = useState({})
-  const { reference = '', group = '', size: braSize = '', color: braColor = '' } = braFilters
-  function updateBraFilters(changes) {
-    setBraFilters(previous => ({ ...previous, ...changes }))
-    setVisibleCount(9)
+  const [params, setParams] = useSearchParams()
+  const [localFilters, setLocalFilters] = useState({})
+  const filters = useMemo(() => isBras ? readBraFilters(params) : localFilters, [isBras, params, localFilters])
+  const {
+    reference = '', group = '', size: braSize = '', color: braColor = '',
+    brand: selectedBrands = none, style: selectedStyles = none,
+    min: priceMin = '', max: priceMax = '', sort: sortBy = 'bestselling', show: visibleCount = 9
+  } = filters
+
+  function applyFilters(next) {
+    if (isBras) setParams(writeBraFilters(params, next), { replace: true, preventScrollReset: true })
+    else setLocalFilters(next)
+  }
+  function updateFilters(changes) {
+    applyFilters({ ...filters, show: 9, ...changes })
   }
   const [activeFilter, setActiveFilter] = useState('All')
-  const [sortBy, setSortBy] = useState('bestselling')
   const [quickViewProduct, setQuickViewProduct] = useState(null)
   const [wishlist, setWishlist] = useState(getStoredWishlist)
   const [selectedColors, setSelectedColors] = useState([])
   const [selectedSizes, setSelectedSizes] = useState([])
-  const [selectedStyles, setSelectedStyles] = useState([])
-  const [priceMin, setPriceMin] = useState('')
-  const [priceMax, setPriceMax] = useState('')
-  const [selectedBrands, setSelectedBrands] = useState([])
   const [quickAddProduct, setQuickAddProduct] = useState(null)
-  const [visibleCount, setVisibleCount] = useState(9)
 
   // Fetch the complete category before applying local filters.
-  const { data: categoryData, isLoading: categoryLoading } = useCategory(category)
-  const { data: productsData, isLoading: productsLoading } = useProductsByCategory(category)
+  const categoryQuery = useCategory(category)
+  const productsQuery = useProductsByCategory(category)
+  const categoryData = categoryQuery.data
+  const productsData = productsQuery.data
 
   // Build data structure similar to old format for compatibility
   const data = useMemo(() => {
@@ -119,34 +128,16 @@ function CategoryListing({ category }) {
     )
   }
 
-  // Toggle style filter
-  const toggleStyle = (style) => {
-    setSelectedStyles(prev =>
-      prev.includes(style)
-        ? prev.filter(s => s !== style)
-        : [...prev, style]
-    )
-  }
-
-  // Toggle brand filter
-  const toggleBrand = (brand) => {
-    setSelectedBrands(prev =>
-      prev.includes(brand)
-        ? prev.filter(b => b !== brand)
-        : [...prev, brand]
-    )
+  function toggleOption(key, value) {
+    const selected = filters[key] || []
+    updateFilters({ [key]: selected.includes(value) ? selected.filter(v => v !== value) : [...selected, value] })
   }
 
   function clearFilters() {
     setSelectedColors([])
     setSelectedSizes([])
-    setSelectedStyles([])
-    setSelectedBrands([])
-    setPriceMin('')
-    setPriceMax('')
     setActiveFilter('All')
-    setBraFilters({})
-    setVisibleCount(9)
+    applyFilters({ sort: sortBy })
   }
 
   // Apply the shared filters first so available sizes and colors reflect brand and price.
@@ -184,14 +175,6 @@ function CategoryListing({ category }) {
       )
     }
 
-    // Apply brand filter
-    if (selectedBrands.length > 0) {
-      products = products.filter(p => {
-        const brandName = typeof p.brand === 'object' ? p.brand?.name : p.brand
-        return selectedBrands.includes(brandName)
-      })
-    }
-
     // Apply price range filter
     if (priceMin !== '') {
       const min = parseFloat(priceMin)
@@ -221,18 +204,23 @@ function CategoryListing({ category }) {
     }
 
     return sorted
-  }, [data.products, data.filterType, activeFilter, sortBy, selectedColors, selectedSizes, selectedStyles, selectedBrands, priceMin, priceMax])
+  }, [data.products, data.filterType, activeFilter, sortBy, selectedColors, selectedSizes, selectedStyles, priceMin, priceMax])
 
+  const byBrand = selectedBrands.length ? sortedProducts.filter(p => selectedBrands.includes(brandOf(p))) : sortedProducts
   const braResults = useMemo(() => isBras
-    ? braListing(sortedProducts, braFilters)
-    : null, [isBras, sortedProducts, braFilters])
-  const filteredProducts = braResults?.products ?? sortedProducts
+    ? braListing(byBrand, filters)
+    : null, [isBras, byBrand, filters])
+  const filteredProducts = braResults?.products ?? byBrand
+  // Counts include the other filters, even for brands that aren't selected.
+  const brandChoices = !isBras ? data.products : selectedBrands.length
+    ? braListing(sortedProducts, filters).products : filteredProducts
 
   // Visible products (for load more)
   const visibleProducts = filteredProducts.slice(0, visibleCount)
   const hasMore = visibleCount < filteredProducts.length
 
-  const isLoading = categoryLoading || productsLoading
+  const isLoading = categoryQuery.isLoading || productsQuery.isLoading
+  const loadFailed = (categoryQuery.isError && !categoryData) || (productsQuery.isError && !productsData)
 
   // Generate star rating
   const renderStars = (rating = 4.5) => {
@@ -319,14 +307,14 @@ function CategoryListing({ category }) {
                   autoComplete="off"
                   spellCheck={false}
                   value={reference}
-                  onChange={event => updateBraFilters({ reference: event.target.value })}
+                  onChange={event => updateFilters({ reference: event.target.value })}
                 />
               </label>
               <label>
                 Cup or sizing
                 <select
                   value={group}
-                  onChange={event => updateBraFilters({ group: event.target.value, size: '' })}
+                  onChange={event => updateFilters({ group: event.target.value, size: '' })}
                 >
                   <option value="">All types</option>
                   {group && !braResults.groups.some(([key]) => key === group) && (
@@ -341,7 +329,7 @@ function CategoryListing({ category }) {
                 Size
                 <select
                   value={braSize}
-                  onChange={event => updateBraFilters({ size: event.target.value })}
+                  onChange={event => updateFilters({ size: event.target.value })}
                 >
                   <option value="">All sizes</option>
                   {braSize && !braResults.sizes.some(([size]) => size === braSize) && (
@@ -356,7 +344,7 @@ function CategoryListing({ category }) {
                 Color
                 <select
                   value={braColor}
-                  onChange={event => updateBraFilters({ color: event.target.value })}
+                  onChange={event => updateFilters({ color: event.target.value })}
                 >
                   <option value="">All colors</option>
                   {braColor && !braResults.colors.some(({ name }) => normalizeBraColor(name) === normalizeBraColor(braColor)) && (
@@ -439,7 +427,7 @@ function CategoryListing({ category }) {
                     type="checkbox"
                     id={`style-${style}`}
                     checked={selectedStyles.includes(style)}
-                    onChange={() => toggleStyle(style)}
+                    onChange={() => toggleOption('style', style)}
                   />
                   <label htmlFor={`style-${style}`}>{style}</label>
                 </div>
@@ -474,16 +462,16 @@ function CategoryListing({ category }) {
           <div className="filter-group">
             <h4>Brand</h4>
             <div className="filter-options">
-              {[...new Set(data.products.map(p => typeof p.brand === 'object' ? p.brand?.name : p.brand).filter(Boolean))].map(brandName => (
+              {[...new Set(data.products.map(brandOf).filter(Boolean))].map(brandName => (
                 <div className="filter-option" key={brandName}>
                   <input
                     type="checkbox"
                     id={`brand-${brandName}`}
                     checked={(!isBras && selectedBrands.length === 0) || selectedBrands.includes(brandName)}
-                    onChange={() => toggleBrand(brandName)}
+                    onChange={() => toggleOption('brand', brandName)}
                   />
                   <label htmlFor={`brand-${brandName}`}>{brandName}</label>
-                  <span className="count">({data.products.filter(p => (typeof p.brand === 'object' ? p.brand?.name : p.brand) === brandName).length})</span>
+                  <span className="count">({brandChoices.filter(p => brandOf(p) === brandName).length})</span>
                 </div>
               ))}
             </div>
@@ -497,7 +485,7 @@ function CategoryListing({ category }) {
                 <input
                   type="number"
                   value={priceMin}
-                  onChange={(e) => setPriceMin(e.target.value)}
+                  onChange={(e) => updateFilters({ min: e.target.value })}
                   placeholder="Min"
                   min="0"
                   style={{ width: '80px' }}
@@ -506,7 +494,7 @@ function CategoryListing({ category }) {
                 <input
                   type="number"
                   value={priceMax}
-                  onChange={(e) => setPriceMax(e.target.value)}
+                  onChange={(e) => updateFilters({ max: e.target.value })}
                   placeholder="Max"
                   min="0"
                   style={{ width: '80px' }}
@@ -516,7 +504,7 @@ function CategoryListing({ category }) {
                 <button
                   className="clear-filters"
                   style={{ fontSize: '11px', marginTop: '8px' }}
-                  onClick={() => { setPriceMin(''); setPriceMax('') }}
+                  onClick={() => updateFilters({ min: '', max: '' })}
                 >
                   Clear price filter
                 </button>
@@ -531,7 +519,14 @@ function CategoryListing({ category }) {
           {/* Results Header */}
           <div className="results-header">
             <div className="results-count" aria-live={isBras ? 'polite' : undefined}>
-              <span className="count-number">{filteredProducts.length}</span> {isBras && filteredProducts.length === 1 ? 'product' : 'products'} found
+              {isBras && isLoading ? 'Loading bras…' : isBras && loadFailed ? (
+                <>Unable to load bras. <button className="clear-filters" onClick={() => {
+                  if (categoryQuery.isError) categoryQuery.refetch()
+                  if (productsQuery.isError) productsQuery.refetch()
+                }}>Try again</button></>
+              ) : (
+                <><span className="count-number">{filteredProducts.length}</span> {isBras && filteredProducts.length === 1 ? 'product' : 'products'} found</>
+              )}
             </div>
             <div className="view-sort-controls">
               {!isBras && <div className="view-toggle">
@@ -544,7 +539,7 @@ function CategoryListing({ category }) {
               </div>}
               <div className="sort-dropdown">
                 <label htmlFor="sort">Sort By:</label>
-                <select id="sort" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+                <select id="sort" value={sortBy} onChange={(e) => updateFilters({ sort: e.target.value })}>
                   <option value="bestselling">Best Selling</option>
                   <option value="price-low">Price: Low to High</option>
                   <option value="price-high">Price: High to Low</option>
@@ -572,7 +567,7 @@ function CategoryListing({ category }) {
           </div>
           )}
 
-          {isBras && !isLoading && !filteredProducts.length && (
+          {isBras && !isLoading && !loadFailed && !filteredProducts.length && (
             <p className="bra-no-results">
               No bras match these filters. <button className="clear-filters" onClick={clearFilters}>Clear All</button>
             </p>
@@ -586,7 +581,7 @@ function CategoryListing({ category }) {
                 ? Math.round((1 - parseFloat(product.price) / parseFloat(product.compareAtPrice)) * 100)
                 : 0
               const productColors = isBras ? [] : getProductColors(product)
-              const card = isBras ? braCard(product, braFilters) : null
+              const card = isBras ? braCard(product, filters) : null
               const productLink = card?.link ?? `/product/${product.id}`
               const quantity = card?.quantity ?? product.stockQuantity
               const isWishlisted = wishlist.includes(product.id)
@@ -596,7 +591,8 @@ function CategoryListing({ category }) {
                   <Link to={productLink} className="product-card">
                     <div className="product-image">
                       {/* A missing color photo must never fall back to another color's cover. */}
-                      <ProductImage product={isBras ? undefined : product} src={card?.preview} alt={product.name} />
+                      <ProductImage product={isBras ? undefined : product} src={card?.preview}
+                        alt={card?.color && !card.preview ? `Photo pending for ${card.color}` : product.name} />
 
                       {/* Badges */}
                       <div className="badge-stack">
@@ -659,6 +655,9 @@ function CategoryListing({ category }) {
                       {isBras ? (
                         <>
                           {card.referenceOnly && <p className="bra-reference-note">Reference photo · Color may vary</p>}
+                          {card.color && <p className="bra-card-color">
+                            {card.color}{card.colorCount > 1 && <span> +{card.colorCount - 1} more</span>}
+                          </p>}
                           {!!card.sizes.length && <p className="bra-card-sizes">{card.sizes.join(' · ')}</p>}
                         </>
                       ) : (
@@ -716,7 +715,7 @@ function CategoryListing({ category }) {
             <div className="load-more-container">
               <button
                 className="load-more-btn"
-                onClick={() => setVisibleCount(prev => prev + 9)}
+                onClick={() => updateFilters({ show: visibleCount + 9 })}
               >
                 Load More Products
                 <span className="load-more-count">
@@ -727,7 +726,7 @@ function CategoryListing({ category }) {
           )}
 
           {/* Results Summary */}
-          <div className="results-summary">
+          <div className="results-summary" hidden={isBras && (isLoading || loadFailed)}>
             Showing {visibleProducts.length} of {filteredProducts.length} {isBras && filteredProducts.length === 1 ? 'product' : 'products'}
           </div>
 

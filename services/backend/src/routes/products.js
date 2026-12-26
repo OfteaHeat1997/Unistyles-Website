@@ -10,6 +10,7 @@ const { query, param, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
 const db = require('../utils/db');
 const { assetUrl } = require('../utils/images');
+const { braFilter, publicBraVariants } = require('../utils/braCatalog');
 
 // ===========================================
 // GET /api/products
@@ -24,6 +25,9 @@ router.get('/',
         query('sort').optional().isIn(['sort_order', 'created_at', 'price', 'name']),
         query('order').optional().isIn(['asc', 'desc']),
         query('category').optional().trim().isSlug(),
+        ...['size', 'color', 'group', 'reference'].map(field => query(field).optional()
+            .if((_, { req }) => req.query.category === 'bras')
+            .isString().bail().trim().isLength({ max: 100 })),
         query('brand').optional().trim().isSlug(),
         query('search').optional().trim().isLength({ min: 1, max: 100 }),
         query('featured').optional().isIn(['true', 'false'])
@@ -47,6 +51,8 @@ router.get('/',
     } = req.query;
 
     const offset = (page - 1) * limit;
+    const isBras = category === 'bras';
+    const matchesBra = isBras && braFilter(req.query);
     let whereConditions = ['1=1'];
     let params = [];
     let paramCount = 0;
@@ -103,8 +109,11 @@ router.get('/',
         LEFT JOIN brands b ON b.id = p.brand_id
         WHERE ${whereClause}
     `;
-    const countResult = await db.query(countQuery, params);
-    const total = parseInt(countResult.rows[0].total);
+    let total;
+    if (!matchesBra) {
+        const countResult = await db.query(countQuery, params);
+        total = parseInt(countResult.rows[0].total);
+    }
 
     const productsQuery = `
         SELECT
@@ -112,23 +121,31 @@ router.get('/',
             p.price, p.compare_at_price, p.image, p.legacy_image,
             p.color, p.size, p.style, p.material,
             p.badge, p.in_stock, p.stock_quantity, p.featured,
-            p.sort_order,
+            p.sort_order, ${isBras ? 'p.variants,' : ''}
             c.name AS category_name, c.slug AS category_slug,
             b.name AS brand_name, b.slug AS brand_slug
         FROM products p
         LEFT JOIN categories c ON c.id = p.category_id
         LEFT JOIN brands b ON b.id = p.brand_id
         WHERE ${whereClause}
-        ORDER BY ${sortColumn} ${sortOrder}
-        LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}
+        ORDER BY ${sortColumn} ${sortOrder}${isBras ? ', p.id ASC' : ''}
+        ${matchesBra ? '' : `LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}`}
     `;
-    params.push(parseInt(limit), offset);
+    if (!matchesBra) params.push(parseInt(limit), offset);
 
-    const result = await db.query(productsQuery, params);
+    let { rows } = await db.query(productsQuery, params);
+    if (matchesBra) {
+        // SQL has already narrowed the catalog to bras and the shared filters.
+        // Match a single JSON SKU before counting or slicing this category.
+        rows = rows.filter(matchesBra);
+        total = rows.length;
+        rows = rows.slice(offset, offset + Number(limit));
+    }
 
     res.json({
-        products: result.rows.map(p => ({
+        products: rows.map(p => ({
             id: p.id,
+            ...(isBras && { variants: publicBraVariants(p) }),
             name: p.name,
             slug: p.slug,
             ref: p.ref,
@@ -257,9 +274,14 @@ router.get('/:slug', asyncHandler(async (req, res) => {
 
     const p = result.rows[0];
 
-    // Gallery is a JSON array of Directus file UUIDs.
+    // Both UUIDs and tagged Directus photos can be stored in this JSON array.
     const gallery = Array.isArray(p.gallery)
-        ? p.gallery.map(id => assetUrl(id)).filter(Boolean)
+        ? p.gallery.map(photo => {
+            const file = photo?.directus_files_id ?? photo;
+            const id = typeof file === 'string' ? file : file?.id;
+            return typeof id === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)
+                ? assetUrl(id) : null;
+        }).filter(Boolean)
         : [];
 
     res.json({
@@ -272,6 +294,7 @@ router.get('/:slug', asyncHandler(async (req, res) => {
         compareAtPrice: p.compare_at_price ? parseFloat(p.compare_at_price) : null,
         image: assetUrl(p.image) || p.legacy_image || null,
         gallery,
+        ...(p.category_slug === 'bras' && { variants: publicBraVariants(p) }),
         color: p.color,
         size: p.size,
         style: p.style,

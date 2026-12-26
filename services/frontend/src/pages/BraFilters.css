@@ -74,6 +74,20 @@
   color: var(--teal);
 }
 
+.bra-catalog .bra-card-color {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--charcoal);
+  overflow-wrap: anywhere;
+}
+
+.bra-catalog .bra-card-color span {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
 .bra-catalog .bra-card-sizes {
   margin-bottom: 6px;
   font-size: 13px;

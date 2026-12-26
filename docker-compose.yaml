@@ -117,6 +117,8 @@ services:
       - DB_USER=unistyles
       - DB_PASSWORD=${DB_PASSWORD}
       - CACHE_ENABLED=true
+      # Invalidate cached catalog responses when Directus saves photos or stock.
+      - CACHE_AUTO_PURGE=true
       - CACHE_STORE=redis
       - REDIS=redis://:${REDIS_PASSWORD}@redis:6379
       - CORS_ENABLED=true

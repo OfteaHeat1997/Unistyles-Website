@@ -9,6 +9,7 @@ const { body, param, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { authenticate, adminOnly } = require('../middleware/auth');
 const db = require('../utils/db');
+const { publicBraVariants } = require('../utils/braCatalog');
 
 // ===========================================
 // GET /api/variants/product/:productId
@@ -26,6 +27,21 @@ router.get('/product/:productId',
             'SELECT * FROM product_variants WHERE product_id = $1 ORDER BY size, color',
             [req.params.productId]
         );
+
+        // Preserve existing relational IDs when present. Directus-only bras have no such rows.
+        if (!result.rows.length) {
+            const { rows } = await db.query(`
+                SELECT p.id, p.in_stock, p.variants FROM products p
+                JOIN categories c ON c.id = p.category_id
+                WHERE p.id = $1 AND c.slug = 'bras'
+            `, [req.params.productId]);
+            if (Array.isArray(rows[0]?.variants)) {
+                const variants = publicBraVariants(rows[0]).map(v => ({
+                    ...v, productId: rows[0].id, isActive: v.inStock
+                }));
+                return res.json({ variants });
+            }
+        }
 
         res.json({
             variants: result.rows.map(v => ({

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { availableBraVariants, braProductLink, filterBraProducts, normalizeBraSize } from './braFilters.js'
+import { availableBraVariants, braProductLink, filterBraProducts, normalizeBraSize, soldOutBraColors } from './braFilters.js'
 
 const variant = (size, color, stockQuantity = 1, inStock = true) => ({ size, color, stockQuantity, inStock })
 const catalog = [
@@ -26,6 +26,19 @@ test('filters out unavailable products, disabled variants and unknown or nonposi
   ] }
   assert.deepEqual(availableBraVariants(product), [variant('38C', 'dark red', '2')])
   for (const product of catalog.slice(2)) assert.deepEqual(availableBraVariants(product), [])
+})
+
+test('011473 marks green and grey sold out without hiding other colors or sizes', () => {
+  const model = { variants: [
+    variant('36B', 'BEIGE'), variant('38B', 'BEIGE', 0, false),
+    variant('36 B', 'VERDE', 0, false), variant('36 B', 'GRIS', 0, false),
+    variant('38B', ' gris ', 0, false), variant('368C', 'ROJO', 0, false)
+  ] }
+  assert.deepEqual(soldOutBraColors(model).map(c => c.toUpperCase()), ['VERDE', 'GRIS'])
+  assert.equal(filterBraProducts([model], '36B', 'VERDE').products.length, 0)
+  assert.deepEqual(filterBraProducts([model], '36B').colors, [{ name: 'BEIGE', count: 1 }])
+  model.variants.push(variant('38B', 'VERDE'))
+  assert.deepEqual(soldOutBraColors(model).map(c => c.toUpperCase()), ['GRIS'])
 })
 
 test('counts distinct products per size and color, leaving the full unfiltered catalog visible', () => {

@@ -20,6 +20,20 @@ export function availableBraVariants(product) {
   })
 }
 
+// A color is sold out only if no valid size of that color is still available.
+export function soldOutBraColors(product, available = availableBraVariants(product)) {
+  const live = new Set(available.map(v => normalizeBraColor(v.color)))
+  const sold = new Map()
+  for (const variant of Array.isArray(product?.variants) ? product.variants : []) {
+    const key = normalizeBraColor(variant?.color)
+    if (!key || live.has(key) || !normalizeBraSize(variant.size)) continue
+    if (product.inStock === false || variant.inStock === false || Number(variant.stockQuantity) === 0) {
+      sold.set(key, cleanColor(variant.color))
+    }
+  }
+  return [...sold.values()]
+}
+
 export function compareSizes(a, b) {
   const first = letterSizes.indexOf(a)
   const second = letterSizes.indexOf(b)
