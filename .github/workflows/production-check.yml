@@ -2,7 +2,7 @@ name: Check public storefront after release
 on:
   workflow_dispatch:
   push:
-    branches: [master]
+    branches: [verify/storefront-22f9d9f]
 permissions: {}
 jobs:
   storefront:
@@ -18,10 +18,10 @@ jobs:
             try {
               const res = await fetch(url, {signal: AbortSignal.timeout(10000), cache: 'no-store'})
               const ok = res.ok && await verify(res)
-              console.log(name, res.status, ok ? 'ready' : 'unexpected response')
+              console.log('::notice::', name, res.status, ok ? 'ready' : 'unexpected response')
               return ok
             } catch (error) {
-              console.log(name, error.cause?.code || error.name)
+              console.log('::notice::', name, error.cause?.code || error.name)
               return false
             }
           }
@@ -33,17 +33,19 @@ jobs:
             const html = await res.text()
             const script = html.match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1]
             if (!script) return false
-            const bundle = await fetch(shop + script, {signal: AbortSignal.timeout(10000)})
+            const bundle = await fetch(new URL(script,res.url), {signal: AbortSignal.timeout(10000)})
             return bundle.ok && (await bundle.text()).includes('admin/delivery')
           }
-          for (let attempt = 1; attempt <= 4; attempt++) {
+          for (let attempt = 1; attempt <= 1; attempt++) {
             const results = await Promise.all([
+              check('Vercel dashboard', 'https://unistyles-website-v2-pup2ty18n-project-mps-projects.vercel.app/admin/delivery', dashboard),
+              check('API health',api+'/health',async r=>(await r.json()).status==='healthy'),
               check('Store dashboard', shop + '/admin/delivery', dashboard),
               check('Store API proxy', shop + '/api/delivery/zones', zones),
               check('Backend', api + '/api/delivery/zones', zones)
             ])
             if (results.every(Boolean)) process.exit(0)
-            if (attempt < 4) await new Promise(resolve => setTimeout(resolve,30000))
+            
           }
           process.exitCode = 1
           JS
