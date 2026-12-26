@@ -1,242 +1,123 @@
-// Cart state management with backend synchronization
-// Provides optimistic updates for fast UI with eventual backend consistency
+import * as cartService from '../services/cartService.js'
+import { getToken } from '../utils/session.js'
 
-import * as cartService from '../services/cartService'
-
+const listeners = new Set()
+const key = 'unistyles_cart'
 let cart = []
-let listeners = []
-let syncInProgress = false
-let syncQueue = []
+let pending = 0
+let error = ''
+let queue = Promise.resolve()
+let version = 0
+let validated = false
+const same = (item, id, size, color) => String(item.id) === String(id)
+  && (item.size || '') === (size || '') && (item.color || '') === (color || '')
+
+function apply(data) {
+  if (!Array.isArray(data?.items)) throw new Error('Invalid cart response')
+  cart = data.items.map(item => ({
+    id: item.productId, ref: item.ref || item.sku, name: item.name, price: Number(item.price),
+    size: item.size || '', color: item.color || '', quantity: Number(item.quantity),
+    image: item.image, stockQuantity: item.stockQuantity, inStock: item.inStock
+  }))
+  validated = true
+  error = ''
+  // Only restore a confirmed guest snapshot belonging to the current guest cart.
+  try {
+    if (!getToken()) localStorage.setItem(key, JSON.stringify({ owner: cartService.getCurrentCartId(), items: cart }))
+    else localStorage.removeItem(key)
+  } catch { /* The cart is still stored on the server. */ }
+}
+
+function notify() {
+  listeners.forEach(listener => listener(cart))
+}
+
+// Serialize changes, including the initial GET. A failed request never becomes an empty cart.
+function request(operation) {
+  const identity = version
+  pending++
+  notify()
+  const run = async () => {
+    try {
+      if (identity !== version) return false
+      const result = await operation()
+      if (identity !== version) return false
+      apply(result)
+      return true
+    } catch (e) {
+      if (identity === version) {
+        validated = false
+        error = e.cartMessage || 'We could not confirm your cart. Refresh it before trying again.'
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('cart-error', { detail: error }))
+      }
+      return false
+    } finally {
+      pending--
+      notify()
+    }
+  }
+  queue = queue.then(run, run)
+  return queue
+}
+
+function resetIdentity() {
+  version++
+  cart = []
+  validated = false
+  error = ''
+  notify()
+}
 
 export const cartStore = {
   getCart: () => cart,
-
   getItemCount: () => cart.reduce((total, item) => total + item.quantity, 0),
-
-  getTotal: () => cart.reduce((total, item) => total + (item.price * item.quantity), 0),
-
-  // Sync cart with backend
-  syncWithBackend: async () => {
-    if (syncInProgress) return
-
+  getTotal: () => cart.reduce((total, item) => total + item.price * item.quantity, 0),
+  getQuantity: (id, size, color) => cart.find(item => same(item, id, size, color))?.quantity || 0,
+  isPending: () => pending > 0,
+  getError: () => error,
+  isReady: () => validated && !pending && cart.every(i => i.inStock !== false && (i.stockQuantity == null || i.quantity <= i.stockQuantity)),
+  subscribe(listener) {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  },
+  syncWithBackend: () => request(cartService.fetchCart),
+  addItem: (product, quantity = 1, size = '', color = '') => request(async () => {
+    const target = cartStore.getQuantity(product.id, size, color) + quantity
+    if (product.inStock === false || !Number.isInteger(quantity) || quantity <= 0 ||
+        target > 99 || (product.stockQuantity != null && target > product.stockQuantity)) {
+      throw Object.assign(new Error(), {cartMessage:'Check the available quantity and the items already in your cart.'})
+    }
+    const data = await cartService.addToCart(product.id, quantity, size || null, color || null)
+    if (!data.items?.some(i => same({...i, id:i.productId}, product.id, size, color) && i.quantity >= quantity)) {
+      throw new Error('Cart change was not confirmed')
+    }
+    return data
+  }),
+  updateQuantity: (id, quantity, size = '', color = '') => quantity <= 0
+    ? cartStore.removeItem(id, size, color)
+    : request(() => cartService.updateCartItem(id, quantity, size || null, color || null)),
+  removeItem: (id, size = '', color = '') => request(() => cartService.removeFromCart(id, size || null, color || null)),
+  clearCart: () => request(cartService.clearCart),
+  mergeGuestCart() {
+    resetIdentity()
+    return request(async () => (await cartService.mergeCart()) || cartService.fetchCart())
+  },
+  resetSession() {
+    resetIdentity()
+    return cartStore.syncWithBackend()
+  },
+  initialize() {
+    if (!getToken() && !cartService.getCurrentCartId()) {
+      validated = true
+      return Promise.resolve(true)
+    }
     try {
-      syncInProgress = true
-      const data = await cartService.fetchCart()
-
-      // Transform backend format to local format
-      cart = (data.items || []).map(item => ({
-        id: item.productId,
-        name: item.name,
-        ref: item.sku,
-        price: item.price,
-        image: item.image,
-        size: item.size,
-        color: item.color,
-        quantity: item.quantity
-      }))
-
-      cartStore.notify()
-      cartStore.saveToStorage()
-    } catch (error) {
-      console.error('Failed to sync cart with backend:', error)
-      // Keep using local cart on error
-    } finally {
-      syncInProgress = false
-      // Process any queued operations
-      cartStore.processQueue()
-    }
-  },
-
-  // Process queued operations after sync
-  processQueue: async () => {
-    while (syncQueue.length > 0) {
-      const operation = syncQueue.shift()
-      try {
-        await operation()
-      } catch (error) {
-        console.error('Queued operation failed:', error)
-      }
-    }
-  },
-
-  addItem: async (product, quantity = 1, size = '', color = '') => {
-    // Optimistic update
-    const existingIndex = cart.findIndex(
-      item => item.id === product.id && item.size === size && item.color === color
-    )
-
-    if (existingIndex >= 0) {
-      cart[existingIndex].quantity += quantity
-    } else {
-      cart.push({
-        id: product.id,
-        name: product.name,
-        ref: product.ref,
-        price: product.price,
-        image: product.image,
-        size,
-        color,
-        quantity
-      })
-    }
-
-    cartStore.notify()
-    cartStore.saveToStorage()
-
-    // Sync with backend
-    try {
-      await cartService.addToCart(product.id, quantity, size || null, color || null)
-    } catch (error) {
-      console.error('Failed to sync add to cart:', error)
-      // Revert on failure - re-sync from backend
-      await cartStore.syncWithBackend()
-    }
-  },
-
-  updateQuantity: async (itemId, quantity, size = '', color = '') => {
-    const item = cart.find(
-      item => item.id === itemId && item.size === size && item.color === color
-    ) || cart.find(item => item.id === itemId)
-
-    if (!item) return
-
-    const oldQuantity = item.quantity
-
-    // Optimistic update
-    if (quantity <= 0) {
-      cart = cart.filter(i => !(i.id === itemId && i.size === (size || item.size) && i.color === (color || item.color)))
-    } else {
-      item.quantity = quantity
-    }
-
-    cartStore.notify()
-    cartStore.saveToStorage()
-
-    // Sync with backend
-    try {
-      if (quantity <= 0) {
-        await cartService.removeFromCart(itemId, size || item.size || null, color || item.color || null)
-      } else {
-        await cartService.updateCartItem(itemId, quantity, size || item.size || null, color || item.color || null)
-      }
-    } catch (error) {
-      console.error('Failed to sync quantity update:', error)
-      // Revert on failure
-      if (item) {
-        item.quantity = oldQuantity
-        cartStore.notify()
-        cartStore.saveToStorage()
-      }
-    }
-  },
-
-  removeItem: async (itemId, size = '', color = '') => {
-    const itemIndex = cart.findIndex(
-      item => item.id === itemId && (size === '' || item.size === size) && (color === '' || item.color === color)
-    )
-
-    if (itemIndex === -1) return
-
-    const removedItem = cart[itemIndex]
-
-    // Optimistic update
-    cart = cart.filter((item, index) => index !== itemIndex)
-    cartStore.notify()
-    cartStore.saveToStorage()
-
-    // Sync with backend
-    try {
-      await cartService.removeFromCart(itemId, removedItem.size || null, removedItem.color || null)
-    } catch (error) {
-      console.error('Failed to sync remove from cart:', error)
-      // Revert on failure
-      cart.splice(itemIndex, 0, removedItem)
-      cartStore.notify()
-      cartStore.saveToStorage()
-    }
-  },
-
-  clearCart: async () => {
-    const oldCart = [...cart]
-
-    // Optimistic update
-    cart = []
-    cartStore.notify()
-    cartStore.saveToStorage()
-
-    // Sync with backend
-    try {
-      await cartService.clearCart()
-    } catch (error) {
-      console.error('Failed to sync clear cart:', error)
-      // Revert on failure
-      cart = oldCart
-      cartStore.notify()
-      cartStore.saveToStorage()
-    }
-  },
-
-  // Merge guest cart after login
-  mergeGuestCart: async () => {
-    try {
-      await cartService.mergeCart()
-      // Refresh cart from backend after merge
-      await cartStore.syncWithBackend()
-    } catch (error) {
-      console.error('Failed to merge guest cart:', error)
-    }
-  },
-
-  subscribe: (listener) => {
-    listeners.push(listener)
-    return () => {
-      listeners = listeners.filter(l => l !== listener)
-    }
-  },
-
-  notify: () => {
-    listeners.forEach(listener => listener(cart))
-  },
-
-  saveToStorage: () => {
-    try {
-      localStorage.setItem('unistyles_cart', JSON.stringify(cart))
-    } catch (e) {
-      console.error('Failed to save cart:', e)
-    }
-  },
-
-  loadFromStorage: () => {
-    try {
-      const saved = localStorage.getItem('unistyles_cart')
-      if (saved) {
-        cart = JSON.parse(saved)
-        cartStore.notify()
-      }
-    } catch (e) {
-      console.error('Failed to load cart:', e)
-    }
-  },
-
-  // Initialize cart - load from storage and sync with backend
-  initialize: async () => {
-    cartStore.loadFromStorage()
-    // Try to sync with backend (will fail gracefully if offline)
-    try {
-      await cartStore.syncWithBackend()
-    } catch (error) {
-      // Use local cart if backend unavailable
-      console.warn('Using local cart - backend unavailable')
-    }
+      const saved = JSON.parse(localStorage.getItem(key))
+      if (!getToken() && saved?.owner && saved.owner === cartService.getCurrentCartId() && Array.isArray(saved.items)) cart = saved.items
+    } catch { /* Ignore malformed snapshots. */ }
+    return cartStore.syncWithBackend()
   }
 }
 
-// Load cart from storage on init
-cartStore.loadFromStorage()
-
-// Try to sync with backend on init (non-blocking)
-cartStore.syncWithBackend().catch(() => {
-  console.warn('Initial cart sync failed - using local cart')
-})
-
+cartStore.initialize()
 export default cartStore

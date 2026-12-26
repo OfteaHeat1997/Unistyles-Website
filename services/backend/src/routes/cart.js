@@ -1,475 +1,177 @@
-// ===========================================
-// CART ROUTES
-// ===========================================
-
 const express = require('express');
-const router = express.Router();
-const { body, param, validationResult } = require('express-validator');
+const { cartProducts } = require('../services/cartProducts');
+const { randomUUID } = require('node:crypto');
 const { asyncHandler } = require('../middleware/errorHandler');
-const { optionalAuth } = require('../middleware/auth');
+const { authenticate } = require('../middleware/auth');
 const redis = require('../utils/redis');
 const db = require('../utils/db');
 const { assetUrl } = require('../utils/images');
-const { CART_TTL } = require('../constants');
+const { CART_TTL, MAX_ITEM_QUANTITY, MAX_CART_ITEMS } = require('../constants');
+const { resolveOrderLine, orderImageId } = require('../utils/orderInventory');
 
-// Reusable validation error handler
-function handleValidationErrors(req, res) {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-        res.status(400).json({ errors: errors.array() });
-        return true;
+const router = express.Router();
+const reject = (message, statusCode = 400) => { throw Object.assign(new Error(message), { statusCode }); };
+const validCart = id => typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
+const clean = value => String(value ?? '').trim().replace(/\s+/g, ' ');
+const same = (a, b) => Number(a.productId) === Number(b.productId) &&
+    clean(a.size).toUpperCase().replace(/ /g, '') === clean(b.size).toUpperCase().replace(/ /g, '') &&
+    clean(a.color).toUpperCase() === clean(b.color).toUpperCase();
+
+function line(input, quantity) {
+    const productId = Number(input.productId);
+    if (!Number.isSafeInteger(productId) || productId <= 0 ||
+        !Number.isInteger(quantity) || quantity < 0 || quantity > MAX_ITEM_QUANTITY) reject('Invalid product or quantity.');
+    for (const [k, max] of [['color', 50], ['size', 20]]) {
+        if (input[k] != null && (typeof input[k] !== 'string' || input[k].length > max)) reject('Invalid product options.');
     }
-    return false;
+    return { productId, size: clean(input.size) || null, color: clean(input.color) || null,
+        variantId: null, quantity };
 }
 
-// Cart stored in Redis for guests, DB for logged-in users
-
-// ===========================================
-// GET /api/cart
-// Get cart items
-// ===========================================
-router.get('/', optionalAuth, asyncHandler(async (req, res) => {
-    let cartItems = [];
-
-    if (req.user) {
-        // Logged-in user - get from database
-        const result = await db.query(
-            'SELECT items FROM carts WHERE user_id = $1',
-            [req.user.id]
-        );
-        cartItems = result.rows[0]?.items || [];
+function combine(items, input, increment) {
+    const found = items.find(row => same(row, input));
+    if (found) {
+        found.quantity = increment ? Number(found.quantity) + input.quantity : input.quantity;
+        if (found.quantity > MAX_ITEM_QUANTITY) reject('Quantity limit reached.');
     } else {
-        // Guest user - get from Redis
-        const cartId = req.headers['x-cart-id'];
-        if (cartId) {
-            const cart = await redis.get(`cart:${cartId}`);
-            cartItems = cart ? JSON.parse(cart) : [];
-        }
+        if (!increment) reject('Item not found in your cart.', 404);
+        if (items.length >= MAX_CART_ITEMS) reject('Cart limit reached.');
+        items.push({ ...input, addedAt: new Date().toISOString() });
     }
+}
 
-    // Enrich cart items with current product data
-    const enrichedItems = await enrichCartItems(cartItems);
-
-    res.json({
-        items: enrichedItems,
-        itemCount: enrichedItems.reduce((sum, item) => sum + item.quantity, 0),
-        subtotal: enrichedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
+async function describe(items, changed, connection) {
+    if (!items.length) return { items: [], itemCount: 0, subtotal: 0 };
+    const ids = [...new Set(items.map(i => Number(i.productId)))];
+    const rows = await cartProducts(ids, connection);
+    const products = new Map(rows.map(p => [Number(p.id), p]));
+    const lines = items.map(item => {
+        const product = products.get(Number(item.productId));
+        let result;
+        try {
+            result = resolveOrderLine(product, item);
+            if (product.stock_quantity != null && items.reduce((total, other) =>
+                Number(other.productId) === Number(item.productId) ? total + other.quantity : total, 0) > Number(product.stock_quantity)) {
+                reject('Insufficient stock for this selection.', 409);
+            }
+        } catch (error) {
+            // Keep a stale line removable. Never allow the change that caused the overage.
+            if (!error.statusCode || changed.some(row => same(row, item))) throw error;
+            result = null;
+        }
+        const variant = product?.variants?.[result?.variantIndex];
+        const quantity = Number(item.quantity);
+        const price = result?.price ?? Number(product?.price || 0);
+        if (result) { item.size = result.size; item.color = result.color; }
+        return { ...item, productId: Number(item.productId), name: product?.name || 'Unavailable item',
+            ref: product?.ref, sku: result?.productSku, slug: product?.slug, quantity, price,
+            image: assetUrl(product && orderImageId(product, item.color)), inStock: Boolean(result),
+            stockQuantity: variant?.stockQuantity ?? product?.stock_quantity ?? null,
+            subtotal: Math.round(price * 100) * quantity / 100 };
     });
-}));
+    return { items: lines, itemCount: lines.reduce((n, i) => n + i.quantity, 0),
+        subtotal: lines.reduce((n, i) => n + Math.round(i.subtotal * 100), 0) / 100 };
+}
 
-// ===========================================
-// POST /api/cart/add
-// Add item to cart
-// ===========================================
-router.post('/add',
-    optionalAuth,
-    [
-        body('productId').isInt({ min: 1 }).withMessage('Valid product ID required'),
-        body('quantity').optional().isInt({ min: 1, max: 99 }).withMessage('Quantity must be between 1 and 99'),
-        body('size').optional().trim().isLength({ max: 20 }).escape(),
-        body('color').optional().trim().isLength({ max: 50 }).escape(),
-        body('variantId').optional().isInt({ min: 1 })
-    ],
-    asyncHandler(async (req, res) => {
-    if (handleValidationErrors(req, res)) return;
-    const { productId, variantId, quantity = 1, size, color } = req.body;
+// Compare the saved guest snapshot before writing. A concurrent tab must refresh
+// instead of silently overwriting another tab's changes.
+const storeGuest = `
+    if (redis.call('get', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+    if ARGV[2] == '[]' then redis.call('del', KEYS[1])
+    else redis.call('setex', KEYS[1], ARGV[3], ARGV[2]) end
+    return 1`;
 
-    const product = await db.query(
-        'SELECT id, name, price, in_stock, stock_quantity, image, legacy_image FROM products WHERE id = $1',
-        [productId]
-    );
-
-    if (product.rows.length === 0) {
-        return res.status(404).json({ error: 'Product not found' });
-    }
-
-    const productData = product.rows[0];
-
-    // Check stock availability before adding to cart
-    if (productData.in_stock === false) {
-        return res.status(400).json({ error: `${productData.name} is out of stock` });
-    }
-
-    if (productData.stock_quantity !== null && productData.stock_quantity < parseInt(quantity)) {
-        return res.status(400).json({
-            error: `Not enough stock for ${productData.name}. Available: ${productData.stock_quantity}`
-        });
-    }
-
-    const newItem = {
-        productId,
-        variantId: variantId || null,
-        quantity: parseInt(quantity),
-        size: size || null,
-        color: color || null,
-        addedAt: new Date().toISOString()
-    };
-
-    let cartItems = [];
-
-    if (req.user) {
-        // Logged-in user
-        const result = await db.query(
-            'SELECT items FROM carts WHERE user_id = $1',
-            [req.user.id]
-        );
-        cartItems = result.rows[0]?.items || [];
-
-        // Check if item already exists
-        const existingIndex = cartItems.findIndex(item =>
-            item.productId === productId &&
-            item.variantId === variantId &&
-            item.size === size &&
-            item.color === color
-        );
-
-        if (existingIndex > -1) {
-            cartItems[existingIndex].quantity += parseInt(quantity);
-        } else {
-            cartItems.push(newItem);
-        }
-
-        // Save to database
-        await db.query(`
-            INSERT INTO carts (user_id, items)
-            VALUES ($1, $2)
-            ON CONFLICT (user_id)
-            DO UPDATE SET items = $2, updated_at = NOW()
-        `, [req.user.id, JSON.stringify(cartItems)]);
-    } else {
-        // Guest user
-        let cartId = req.headers['x-cart-id'];
-        if (!cartId) {
-            cartId = require('uuid').v4();
-        }
-
-        const cart = await redis.get(`cart:${cartId}`);
-        cartItems = cart ? JSON.parse(cart) : [];
-
-        const existingIndex = cartItems.findIndex(item =>
-            item.productId === productId &&
-            item.variantId === variantId &&
-            item.size === size &&
-            item.color === color
-        );
-
-        if (existingIndex > -1) {
-            cartItems[existingIndex].quantity += parseInt(quantity);
-        } else {
-            cartItems.push(newItem);
-        }
-
-        await redis.setex(`cart:${cartId}`, CART_TTL, JSON.stringify(cartItems));
-
-        res.setHeader('X-Cart-Id', cartId);
-    }
-
-    const enrichedItems = await enrichCartItems(cartItems);
-
-    res.json({
-        message: 'Item added to cart',
-        items: enrichedItems,
-        itemCount: enrichedItems.reduce((sum, item) => sum + item.quantity, 0),
-        subtotal: enrichedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
-    });
-}));
-
-// ===========================================
-// PUT /api/cart/update
-// Update item quantity
-// ===========================================
-router.put('/update',
-    optionalAuth,
-    [
-        body('productId').isInt({ min: 1 }).withMessage('Valid product ID required'),
-        body('quantity').isInt({ min: 0, max: 99 }).withMessage('Quantity must be between 0 and 99'),
-        body('size').optional().trim().isLength({ max: 20 }).escape(),
-        body('color').optional().trim().isLength({ max: 50 }).escape(),
-        body('variantId').optional().isInt({ min: 1 })
-    ],
-    asyncHandler(async (req, res) => {
-    if (handleValidationErrors(req, res)) return;
-    const { productId, variantId, quantity, size, color } = req.body;
-
-    let cartItems = [];
-
-    if (req.user) {
-        const result = await db.query(
-            'SELECT items FROM carts WHERE user_id = $1',
-            [req.user.id]
-        );
-        cartItems = result.rows[0]?.items || [];
-    } else {
-        const cartId = req.headers['x-cart-id'];
-        if (cartId) {
-            const cart = await redis.get(`cart:${cartId}`);
-            cartItems = cart ? JSON.parse(cart) : [];
-        }
-    }
-
-    const itemIndex = cartItems.findIndex(item =>
-        item.productId === productId &&
-        item.variantId === (variantId || null) &&
-        item.size === (size || null) &&
-        item.color === (color || null)
-    );
-
-    if (itemIndex === -1) {
-        return res.status(404).json({ error: 'Item not found in cart' });
-    }
-
-    if (parseInt(quantity) <= 0) {
-        cartItems.splice(itemIndex, 1);
-    } else {
-        cartItems[itemIndex].quantity = parseInt(quantity);
-    }
-
-    // Save cart
-    if (req.user) {
-        await db.query(
-            'UPDATE carts SET items = $1, updated_at = NOW() WHERE user_id = $2',
-            [JSON.stringify(cartItems), req.user.id]
-        );
-    } else {
-        const cartId = req.headers['x-cart-id'];
-        if (cartId) {
-            await redis.setex(`cart:${cartId}`, CART_TTL, JSON.stringify(cartItems));
-        }
-    }
-
-    const enrichedItems = await enrichCartItems(cartItems);
-
-    res.json({
-        items: enrichedItems,
-        itemCount: enrichedItems.reduce((sum, item) => sum + item.quantity, 0),
-        subtotal: enrichedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
-    });
-}));
-
-// ===========================================
-// DELETE /api/cart/remove/:productId
-// Remove item from cart
-// ===========================================
-router.delete('/remove/:productId', optionalAuth, asyncHandler(async (req, res) => {
-    const { productId } = req.params;
-    const { variantId, size, color } = req.query;
-
-    let cartItems = [];
-
-    if (req.user) {
-        const result = await db.query(
-            'SELECT items FROM carts WHERE user_id = $1',
-            [req.user.id]
-        );
-        cartItems = result.rows[0]?.items || [];
-    } else {
-        const cartId = req.headers['x-cart-id'];
-        if (cartId) {
-            const cart = await redis.get(`cart:${cartId}`);
-            cartItems = cart ? JSON.parse(cart) : [];
-        }
-    }
-
-    cartItems = cartItems.filter(item =>
-        !(item.productId === productId &&
-            item.variantId === (variantId || null) &&
-            item.size === (size || null) &&
-            item.color === (color || null))
-    );
-
-    // Save cart
-    if (req.user) {
-        await db.query(
-            'UPDATE carts SET items = $1, updated_at = NOW() WHERE user_id = $2',
-            [JSON.stringify(cartItems), req.user.id]
-        );
-    } else {
-        const cartId = req.headers['x-cart-id'];
-        if (cartId) {
-            await redis.setex(`cart:${cartId}`, CART_TTL, JSON.stringify(cartItems));
-        }
-    }
-
-    const enrichedItems = await enrichCartItems(cartItems);
-
-    res.json({
-        message: 'Item removed',
-        items: enrichedItems,
-        itemCount: enrichedItems.reduce((sum, item) => sum + item.quantity, 0),
-        subtotal: enrichedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
-    });
-}));
-
-// ===========================================
-// DELETE /api/cart/clear
-// Clear entire cart
-// ===========================================
-router.delete('/clear', optionalAuth, asyncHandler(async (req, res) => {
-    if (req.user) {
-        await db.query(
-            'UPDATE carts SET items = $1, updated_at = NOW() WHERE user_id = $2',
-            ['[]', req.user.id]
-        );
-    } else {
-        const cartId = req.headers['x-cart-id'];
-        if (cartId) {
-            await redis.del(`cart:${cartId}`);
-        }
-    }
-
-    res.json({
-        message: 'Cart cleared',
-        items: [],
-        itemCount: 0,
-        subtotal: 0
-    });
-}));
-
-// ===========================================
-// POST /api/cart/merge
-// Merge guest cart into user cart after login
-// ===========================================
-router.post('/merge',
-    [
-        body('guestCartId').trim().notEmpty().isUUID().withMessage('Valid guest cart ID required')
-    ],
-    asyncHandler(async (req, res) => {
-    if (handleValidationErrors(req, res)) return;
-    const { guestCartId } = req.body;
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return res.status(401).json({ error: 'Authentication required' });
-    }
-
-    // Verify token and get user
-    const token = authHeader.split(' ')[1];
-    const jwt = require('jsonwebtoken');
-    let userId;
-
+async function save(req, res, edit) {
+    const userId = req.user?.id;
+    const id = req.get('X-Cart-Id') || randomUUID();
+    if (!userId && !validCart(id)) reject('Please refresh your cart.');
+    const key = 'cart:' + id;
+    const client = userId && edit ? await db.getClient() : null;
+    let snapshot, items;
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        userId = decoded.id;
-    } catch (err) {
-        return res.status(401).json({ error: 'Invalid token' });
-    }
-
-    if (!guestCartId) {
-        return res.status(400).json({ error: 'Guest cart ID required' });
-    }
-
-    // Get guest cart from Redis
-    const guestCart = await redis.get(`cart:${guestCartId}`);
-    const guestItems = guestCart ? JSON.parse(guestCart) : [];
-
-    if (guestItems.length === 0) {
-        return res.json({
-            message: 'No items to merge',
-            items: [],
-            itemCount: 0,
-            subtotal: 0
-        });
-    }
-
-    // Get user's current cart
-    const result = await db.query(
-        'SELECT items FROM carts WHERE user_id = $1',
-        [userId]
-    );
-    let userItems = result.rows[0]?.items || [];
-
-    // Merge guest items into user cart (cap quantities at MAX_ITEM_QUANTITY, cap total at MAX_CART_ITEMS)
-    const { MAX_ITEM_QUANTITY, MAX_CART_ITEMS } = require('../constants');
-    guestItems.forEach(guestItem => {
-        const existingIndex = userItems.findIndex(item =>
-            item.productId === guestItem.productId &&
-            item.variantId === guestItem.variantId &&
-            item.size === guestItem.size &&
-            item.color === guestItem.color
-        );
-
-        if (existingIndex > -1) {
-            // Add quantities, capped at max
-            userItems[existingIndex].quantity = Math.min(
-                userItems[existingIndex].quantity + guestItem.quantity,
-                MAX_ITEM_QUANTITY
-            );
-        } else if (userItems.length < MAX_CART_ITEMS) {
-            // Add new item only if cart isn't full
-            userItems.push({ ...guestItem, quantity: Math.min(guestItem.quantity, MAX_ITEM_QUANTITY) });
+        if (userId) {
+            if (client) {
+                await client.query('BEGIN');
+                await client.query('INSERT INTO carts(user_id,items) VALUES ($1,$2) ON CONFLICT (user_id) DO NOTHING', [userId, '[]']);
+            }
+            const result = await (client || db).query('SELECT items FROM carts WHERE user_id = $1' +
+                (client ? ' FOR UPDATE' : ''), [userId]);
+            items = result.rows[0]?.items || [];
+        } else {
+            snapshot = await redis.get(key);
+            items = snapshot ? JSON.parse(snapshot) : [];
+            res.setHeader('X-Cart-Id', id);
         }
-    });
-
-    // Save merged cart to database
-    await db.query(`
-        INSERT INTO carts (user_id, items)
-        VALUES ($1, $2)
-        ON CONFLICT (user_id)
-        DO UPDATE SET items = $2, updated_at = NOW()
-    `, [userId, JSON.stringify(userItems)]);
-
-    // Delete guest cart from Redis
-    await redis.del(`cart:${guestCartId}`);
-
-    // Enrich and return merged cart
-    const enrichedItems = await enrichCartItems(userItems);
-
-    res.json({
-        message: 'Cart merged successfully',
-        items: enrichedItems,
-        itemCount: enrichedItems.reduce((sum, item) => sum + item.quantity, 0),
-        subtotal: enrichedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
-    });
-}));
-
-// ===========================================
-// Helper function to enrich cart items
-// ===========================================
-async function enrichCartItems(cartItems) {
-    if (!cartItems || cartItems.length === 0) {
-        return [];
-    }
-
-    const productIds = [...new Set(cartItems.map(item => item.productId))];
-    const products = await db.query(`
-        SELECT id, ref, name, slug, price, image, legacy_image, in_stock, stock_quantity
-        FROM products
-        WHERE id = ANY($1)
-    `, [productIds]);
-
-    const uploadMap = {};
-    products.rows.forEach(p => {
-        const url = assetUrl(p.image);
-        if (url) uploadMap[p.id] = url;
-    });
-
-    const productMap = {};
-    products.rows.forEach(p => {
-        productMap[p.id] = p;
-    });
-
-    return cartItems
-        .filter(item => productMap[item.productId])
-        .map(item => {
-            const product = productMap[item.productId];
-            return {
-                productId: item.productId,
-                variantId: item.variantId,
-                ref: product.ref,
-                name: product.name,
-                slug: product.slug,
-                price: parseFloat(product.price),
-                quantity: item.quantity,
-                size: item.size,
-                color: item.color,
-                legacyImage: product.legacy_image,
-                image: uploadMap[item.productId]
-                    || product.legacy_image || null,
-                inStock: product.in_stock,
-                stockQuantity: product.stock_quantity || 0,
-                subtotal: parseFloat(product.price) * item.quantity
-            };
-        });
+        const changed = edit ? edit(items) : [];
+        const payload = await describe(items, changed, client || db);
+        if (client) {
+            await client.query('UPDATE carts SET items = $1, updated_at = NOW() WHERE user_id = $2', [JSON.stringify(items), userId]);
+            await client.query('COMMIT');
+        } else if (edit && !(await redis.eval(storeGuest, 1, key, snapshot || '', JSON.stringify(items), CART_TTL))) {
+            reject('Your cart changed. Please refresh it.', 409);
+        }
+        return payload;
+    } catch (err) {
+        if (client) await client.query('ROLLBACK');
+        throw err;
+    } finally { client?.release(); }
 }
 
+router.use((req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (req.headers.authorization) return authenticate(req, res, next);
+    next();
+});
+
+const operation = edit => asyncHandler(async (req, res) => {
+    const result = await save(req, res, edit && (items => edit(items, req)));
+    res.json(result);
+});
+router.get('/', operation());
+router.post('/add', operation((items, req) => {
+    const input = line(req.body, req.body.quantity === undefined ? 1 : req.body.quantity);
+    if (!input.quantity) reject('Select at least one unit.');
+    combine(items, input, true);
+    return [input];
+}));
+function remove(items, input) {
+    const index = items.findIndex(item => same(item, input));
+    if (index < 0) reject('Item no longer in cart.', 404);
+    items.splice(index, 1);
+    return [];
+}
+router.put('/update', operation((items, req) => {
+    const input = line(req.body, req.body.quantity);
+    if (!input.quantity) return remove(items, input);
+    combine(items, input, false);
+    return [input];
+}));
+router.delete('/remove/:productId', operation((items, req) =>
+    remove(items, line({ ...req.query, productId: req.params.productId }, 0))));
+router.delete('/clear', operation(items => { items.length = 0; return []; }));
+router.post('/merge', asyncHandler(async (req, res) => {
+    if (!req.user) reject('Authentication required.', 401);
+    const id = req.body.guestCartId;
+    if (!validCart(id)) reject('Invalid guest cart.');
+    const key = 'cart:' + id;
+    const snapshot = await redis.get(key);
+    if (!snapshot) return res.json(await save(req, res));
+    const guest = JSON.parse(snapshot);
+    const claimed = await redis.eval(storeGuest, 1, key, snapshot, '[]', CART_TTL);
+    if (!claimed) reject('The guest cart changed. Please refresh.', 409);
+    try {
+        const result = await save(req, res, items => {
+            for (const item of guest) combine(items, line(item, item.quantity), true);
+            return guest;
+        });
+        res.json(result);
+    } catch (err) {
+        await redis.set(key, snapshot, 'EX', CART_TTL, 'NX');
+        throw err;
+    }
+}));
+router.use((err, req, res, next) => {
+    if ([400, 401, 404, 409, 503].includes(err.statusCode)) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+});
 module.exports = router;

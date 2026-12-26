@@ -9,16 +9,20 @@ function Search() {
   const queryFromUrl = searchParams.get('q') || ''
   const [inputValue, setInputValue] = useState(queryFromUrl)
 
-  const { data: results, isLoading } = useProductSearch(queryFromUrl, { limit: 50 })
+  const { data: results, isLoading, isError, refetch } = useProductSearch(queryFromUrl, { limit: null })
+  const [visible, setVisible] = useState(24)
 
   // Sync input with URL
   useEffect(() => {
-    setInputValue(queryFromUrl)
+    if (queryFromUrl || inputValue.trim().length >= 2) setInputValue(queryFromUrl)
+    setVisible(24)
   }, [queryFromUrl])
 
   // Debounce search: auto-search 500ms after user stops typing
   useEffect(() => {
-    if (inputValue.trim().length >= 2 && inputValue.trim() !== queryFromUrl) {
+    if (inputValue.trim().length < 2 && queryFromUrl) {
+      setSearchParams({}, { replace: true })
+    } else if (inputValue.trim().length >= 2 && inputValue.trim() !== queryFromUrl) {
       const timer = setTimeout(() => {
         setSearchParams({ q: inputValue.trim() })
       }, 500)
@@ -53,7 +57,7 @@ function Search() {
           {/* Search Input */}
           <form onSubmit={handleSubmit} style={{ maxWidth: '600px', margin: '0 auto 40px', display: 'flex', gap: '10px' }}>
             <input
-              type="text"
+              type="search" aria-label="Search products"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               placeholder="Search by name, brand, or reference..."
@@ -75,7 +79,8 @@ function Search() {
           </form>
 
           {/* Results */}
-          {queryFromUrl && (
+          {isError && <p role="alert">Search unavailable. <button onClick={() => refetch()}>Try again</button></p>}
+          {!isError && queryFromUrl.length >= 2 && (
             <>
               <div style={{ marginBottom: '25px', fontSize: '14px', color: 'var(--charcoal)' }}>
                 {isLoading ? (
@@ -89,13 +94,14 @@ function Search() {
 
               {isLoading ? (
                 <ProductSkeleton count={8} />
-              ) : results && results.length > 0 ? (
-                <div className="products-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))' }}>
-                  {results.map(product => (
+              ) : results && results.length > 0 ? (<>
+                <div className="products-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(250px, 100%), 1fr))' }}>
+                  {results.slice(0, visible).map(product => (
                     <ProductCard key={product.id} product={product} />
                   ))}
                 </div>
-              ) : (
+                {visible < results.length && <button className="btn-shop" onClick={() => setVisible(n => n + 24)}>Show more products</button>}
+                </>) : (
                 <div style={{ textAlign: 'center', padding: '60px 0' }}>
                   <i className="fas fa-search" style={{ fontSize: '48px', color: 'var(--border)', marginBottom: '20px', display: 'block' }}></i>
                   <h3 style={{ marginBottom: '10px' }}>No products found</h3>
@@ -103,17 +109,17 @@ function Search() {
                     Try different keywords or browse our categories
                   </p>
                   <Link to="/" className="btn-shop" style={{ display: 'inline-block' }}>
-                    Browse All Products
+                    Back to the store
                   </Link>
                 </div>
               )}
             </>
           )}
 
-          {!queryFromUrl && (
+          {queryFromUrl.length < 2 && (
             <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--dark-warmth)' }}>
               <i className="fas fa-search" style={{ fontSize: '48px', color: 'var(--border)', marginBottom: '20px', display: 'block' }}></i>
-              <p>Enter a search term to find products</p>
+              <p>Enter at least two characters to find products</p>
             </div>
           )}
         </div>

@@ -1,39 +1,20 @@
-import { Link } from 'react-router-dom'
+import { ContactEmail, StorePolicy } from './StorePolicy'
 
-function Privacy() {
+export default function Privacy() {
   return (
-    <>
-      <div style={{ background: 'var(--cream-bg)', padding: '15px 0' }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px', fontSize: '13px' }}>
-          <Link to="/" style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>Home</Link>
-          <span style={{ margin: '0 10px', color: 'var(--text-tertiary)' }}>/</span>
-          <span style={{ color: 'var(--muted-gold)' }}>Privacy Policy</span>
-        </div>
-      </div>
-      <section style={{ padding: '60px 0', maxWidth: '800px', margin: '0 auto', paddingLeft: '20px', paddingRight: '20px' }}>
-        <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '32px', marginBottom: '30px' }}>Privacy Policy</h1>
-        <p style={{ color: 'var(--dark-warmth)', marginBottom: '15px' }}><em>Last updated: March 2026</em></p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>Information We Collect</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>When you create an account or place an order, we collect your name, email address, phone number, delivery pin, address, recipient and order history. Keep guest links private. A guest cookie provides access for up to 30 days. We also collect browsing data to improve your shopping experience.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>How We Use Your Information</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Your information is used to process orders, send delivery updates via WhatsApp/email, and improve our services. During an active delivery the driver may share a temporary position privately with the customer. A last location may remain visible for up to two minutes if the connection is lost. Tracking is limited to the active stop and expires after 15 minutes. We do not sell your personal data to third parties.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>Payment Security</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Payment processing is handled by Sentoo, a licensed payment provider. We do not store credit card details on our servers.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>Cookies</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>We use essential cookies for cart functionality and authentication. No third-party tracking cookies are used.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>Your Rights</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>You can request access to, correction of, or deletion of your personal data at any time by contacting us.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>Contact</h3>
-        <p style={{ lineHeight: '1.8' }}>For privacy-related questions: <a href="mailto:info@unistylescuracao.com" style={{ color: 'var(--muted-gold)' }}>info@unistylescuracao.com</a></p>
-      </section>
-    </>
+    <StorePolicy title="Privacy Policy">
+      <h2>Information we collect</h2>
+      <p>When you create an account or place an order, we collect the details you provide, such as your name, email address, phone number, delivery pin, address and recipient details. We use this information to manage your account, process purchases and respond to questions.</p>
+      <h2>Delivery map and location</h2>
+      <p>Map services may receive your IP address and the area you view. You can place a delivery pin manually or grant location access. An optional address search sends the search text to OpenStreetMap. We use your delivery location to check coverage and coordinate your order. When live tracking is active, your private tracking link can display delivery progress. Keep that link and any delivery code private.</p>
+      <h2>Messages and external services</h2>
+      <p>We use your contact details for order and delivery communications. Opening a WhatsApp draft shares its text with WhatsApp before you send it to us. WhatsApp and linked social platforms have their own privacy policies.</p>
+      <h2>Payments</h2>
+      <p>If you choose an online payment service, the provider processes the payment information you enter there. Please keep card details and banking credentials out of messages to the store.</p>
+      <h2>Browser storage</h2>
+      <p>The store uses browser storage to remember shopping information such as your cart. When you sign in, you can choose to keep the session on this device or only in this tab. Sign out on shared devices. Clearing site data can remove saved items and sign you out.</p>
+      <h2>Access, corrections and deletion</h2>
+      <p>To request access to your personal information, correct it, ask for deletion or raise a privacy question, email <ContactEmail />.</p>
+    </StorePolicy>
   )
 }
-
-export default Privacy

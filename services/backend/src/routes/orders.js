@@ -4,11 +4,16 @@
 
 const express = require('express');
 const router = express.Router();
+router.use((req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 const { body, param, query, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { optionalAuth, authenticate } = require('../middleware/auth');
 const { issueGuestCookie, ownsOrder } = require('../middleware/orderAccess');
-const { zoneAt, reserveVariant, restoreStock } = require('../services/fulfilment');
+const { zoneAt, restoreStock } = require('../services/fulfilment');
+const { cents, lockProducts, reserveLine, saveProducts, orderImageId } = require('../utils/orderInventory');
+const { checkoutTotals, discountCents } = require('../utils/orderTotals');
+const { assetUrl } = require('../utils/images');
+const { deliveryCost } = require('../services/delivery');
 const { randomInt } = require('node:crypto');
 const { getFreeShippingThreshold } = require('./delivery');
 const sentoo = require('../services/sentoo');
@@ -23,8 +28,8 @@ router.post('/',
     optionalAuth,
     (req,res,next)=>{
         if (req.body.fulfilment==='pickup') {
-            const { name,phone }=req.body.shippingAddress || {};
-            req.body.shippingAddress={name,phone,street:'Pickup',city:'Curaçao',area:'Pickup'};
+            const { name,phone,whatsapp }=req.body.shippingAddress || {};
+            req.body.shippingAddress={name,phone,whatsapp,street:'Pickup',city:'Curaçao',area:'Pickup'};
         }
         next();
     },
@@ -33,12 +38,17 @@ router.post('/',
         body('fulfilment').isIn(['pickup','delivery']),
         body('runId').optional().isInt({min:1}).toInt(),
         body('expectedTotal').isFloat({min:0}).toFloat(),
-        body('items').isArray({ min: 1 }).withMessage('At least one item required'),
+        body('items').isArray({ min: 1, max: 250 }).withMessage('At least one item required'),
         body('items.*.quantity').isInt({ min: 1, max: 999 }).toInt(),
-        body('items.*.productId').isInt({ min: 1 }),
+        body('items.*.productId').isInt({ min: 1, max: 2147483647 }).toInt(),
+        body('items.*.size').optional({nullable:true}).isString().trim().isLength({max:20}),
+        body('items.*.color').optional({nullable:true}).isString().trim().isLength({max:50}),
+        body('items.*.price').optional().isFloat({min:0}),
+        body('couponCode').optional({nullable:true}).isString().trim().isLength({max:50}),
+        body('expected').optional().isObject(),
         body('shippingAddress.area').isString().trim().notEmpty(),
         body('paymentMethod').isIn(['cod', 'sentoo', 'bank_transfer', 'whatsapp']),
-        body('shippingAddress.name').isString().trim().notEmpty(),
+        body('shippingAddress.name').isString().trim().isLength({ min: 1, max: 200 }),
         body('shippingAddress.phone').isString().trim().matches(/^\+?[0-9 ()-]{7,20}$/)
             .custom(v=>/^\d{7,15}$/.test(v.replace(/\D/g,''))),
         body('shippingAddress.whatsapp').optional().isString().matches(/^[+]?[0-9]{7,15}$/),
@@ -72,7 +82,7 @@ router.post('/',
         // Use a DB transaction with row-level locking
         // to prevent two customers from buying the last item
         // ===========================================
-        if (paymentMethod === 'sentoo' && !sentoo.isConfigured())
+        if (paymentMethod === 'sentoo' && !sentoo.isCheckoutReady())
             return res.status(503).json({ error: 'Sentoo unavailable. Please choose another method.' });
         const pickup = req.body.fulfilment==='pickup';
         if (!pickup && (paymentMethod==='cod' || !shippingAddress.landmark?.trim()))
@@ -105,101 +115,35 @@ router.post('/',
                 throw {statusCode:409,message:'Order already placed. Check your confirmation before ordering again.'};
 
 
-            // Lock the product rows we need (SELECT FOR UPDATE)
-            // This makes other checkout requests wait until we're done
-            const productIds = items.map(item => item.productId);
-            const products = await client.query(
-                `SELECT id, ref, name, price, in_stock, stock_quantity, image, legacy_image,
-                    to_jsonb(products)->>'brand' AS brand,to_jsonb(products)->>'cost_price' AS cost_price,to_jsonb(products)->'variants' AS variants FROM products WHERE id = ANY($1) ORDER BY id FOR UPDATE`,
-                [productIds]
-            );
-
-            const productMap = {};
-            products.rows.forEach(p => {
-                productMap[p.id] = p;
-            });
-
-            let subtotal = 0;
-
+            const products = await lockProducts(client, items.map(item => item.productId));
             for (const item of items) {
-                const product = productMap[item.productId];
-                if (!product) {
-                    throw { statusCode: 400, message: `Product not found: ${item.productId}` };
+                const product = products.get(item.productId);
+                const { variantIndex, ...line } = reserveLine(product, item);
+                if (item.price != null && cents(item.price) !== cents(line.price)) {
+                    throw { statusCode: 409, message: 'A price changed. Please refresh your cart.' };
                 }
-                if (!product.in_stock) {
-                    throw { statusCode: 400, message: `Out of stock: ${product.name}` };
-                }
-                if (product.stock_quantity !== null && product.stock_quantity < item.quantity) {
-                    throw { statusCode: 400, message: `Not enough stock for ${product.name}. Available: ${product.stock_quantity}` };
-                }
-
-                const variant=reserveVariant(product,item);
-                const itemPrice = parseFloat(product.price);
-                subtotal += itemPrice * item.quantity;
-
-                orderItems.push({
-                    productId: product.id,
-                    variantId: item.variantId || null,
-                    productName: product.name,
-                    productSku: variant?.sku || product.ref || '',
-                    brand:product.brand,unitCost:product.cost_price,reservedVariant: !!variant,
-                    quantity: item.quantity,
-                    price: itemPrice,
-                    size: item.size || null,
-                    color: item.color || null,
-                    imageUrl: product.legacy_image || null
-                });
+                line.imageUrl = assetUrl(orderImageId(product, line.color)) || (variantIndex < 0 ? line.imageUrl : null);
+                orderItems.push({ ...line, reservedVariant: variantIndex >= 0, brand: product.brand, unitCost: product.cost_price });
             }
 
-            // Apply coupon discount if provided (atomic with FOR UPDATE to prevent race conditions)
-            let discount = 0;
-            let couponId = null;
+            const { subtotal } = checkoutTotals(orderItems, 0, 0);
+            let couponId = null, discountInCents = 0;
             if (couponCode) {
                 const couponResult = await client.query(
-                    'SELECT * FROM coupons WHERE UPPER(code) = UPPER($1) AND is_active = true FOR UPDATE',
-                    [couponCode]
+                    'SELECT * FROM coupons WHERE UPPER(code) = UPPER($1) AND is_active = TRUE FOR UPDATE', [couponCode]
                 );
-
-                if (couponResult.rows.length > 0) {
-                    const coupon = couponResult.rows[0];
-                    const now = new Date();
-                    const isValid = (!coupon.valid_from || new Date(coupon.valid_from) <= now) &&
-                                    (!coupon.valid_until || new Date(coupon.valid_until) >= now) &&
-                                    (!coupon.max_uses || coupon.times_used < coupon.max_uses) &&
-                                    (!coupon.min_order_amount || subtotal >= parseFloat(coupon.min_order_amount));
-
-                    if (isValid) {
-                        couponId = coupon.id;
-                        if (coupon.discount_type === 'percentage') {
-                            discount = subtotal * (parseFloat(coupon.discount_value) / 100);
-                            if (coupon.max_discount && discount > parseFloat(coupon.max_discount)) {
-                                discount = parseFloat(coupon.max_discount);
-                            }
-                        } else {
-                            discount = parseFloat(coupon.discount_value);
-                        }
-                        discount = Math.min(discount, subtotal);
-
-                        // Atomically increment usage (already locked by FOR UPDATE)
-                        await client.query(
-                            'UPDATE coupons SET times_used = times_used + 1 WHERE id = $1',
-                            [coupon.id]
-                        );
-                    }
-                }
+                const coupon = couponResult.rows[0];
+                discountInCents = discountCents(coupon, cents(subtotal));
+                couponId = coupon.id;
+                await client.query('UPDATE coupons SET times_used = times_used + 1 WHERE id = $1', [couponId]);
             }
-
-            if (couponCode && !discount)
-                throw { statusCode: 409, message: 'Coupon no longer available. Remove it and review your total.' };
-            discount = Number(discount.toFixed(2));
-            const net = Number((subtotal - discount).toFixed(2));
+            const net = (cents(subtotal) - discountInCents) / 100;
             const zone = pickup ? null : await zoneAt(shippingAddress, client);
             if (!pickup && !zone) throw { statusCode:422, message:'Pin outside confirmed coverage. Contact us for a quote.' };
             if (zone) shippingAddress.area=zone.name;
             const zoneId = zone?.id || null;
-            const free = zone?.free_enabled && net >= await getFreeShippingThreshold(client);
-            const deliveryFee = pickup || free ? 0 : Number(zone.fee);
-            const total = Number((net + deliveryFee).toFixed(2));
+            const fee = pickup ? 0 : deliveryCost(zone, net, await getFreeShippingThreshold(client)).fee;
+            const { total, discount, deliveryFee } = checkoutTotals(orderItems, fee, discountInCents, req.body.expected);
             if (req.body.expectedTotal !== undefined && req.body.expectedTotal !== total)
                 throw { statusCode: 409, message: 'Price or discount changed. Refresh your cart before paying.' };
             if (paymentMethod === 'sentoo' && total < 1)
@@ -237,6 +181,7 @@ router.post('/',
             ]);
 
             order = orderResult.rows[0];
+            if (!order?.id || !order.order_number) throw { statusCode: 503, message: 'Unable to issue an order number.' };
 
             // Insert order items and deduct stock (inside same transaction)
             for (const item of orderItems) {
@@ -259,24 +204,9 @@ router.post('/',
                     item.imageUrl, item.reservedVariant,item.brand,item.unitCost
                 ]);
 
-                // Deduct stock and verify it doesn't go negative
-                const stockResult = await client.query(`
-                    UPDATE products
-                    SET stock_quantity = stock_quantity - $1,
-                        in_stock = CASE WHEN stock_quantity - $1 <= 0 THEN false ELSE in_stock END
-                    WHERE id = $2 AND (stock_quantity IS NULL OR stock_quantity >= $1)
-                    RETURNING stock_quantity
-                `, [item.quantity, item.productId]);
-
-                if (stockResult.rows.length === 0) {
-                    throw { statusCode: 400, message: `Not enough stock for ${item.productName}` };
-                }
             }
+            await saveProducts(client, products);
 
-            for (const product of products.rows) {
-                if (product.variantChanged)
-                    await client.query('UPDATE products SET variants=$1 WHERE id=$2',[JSON.stringify(product.variants),product.id]);
-            }
             // Create initial payment record
             await client.query(`
                 INSERT INTO payments (order_id, method, amount, status, transaction_id)
@@ -313,6 +243,7 @@ router.post('/',
                 paymentStatus: order.payment_status,
                 subtotal: parseFloat(order.subtotal),
                 deliveryFee: parseFloat(order.delivery_fee),
+                discount: Number(order.discount || 0),
                 total: parseFloat(order.total),
                 items: orderItems.map(({unitCost,reservedVariant,...item})=>item),
                 shippingAddress: typeof order.shipping_address === 'string' ? JSON.parse(order.shipping_address) : order.shipping_address,
@@ -335,6 +266,8 @@ router.get('/',
         query('limit').optional().isInt({ min: 1, max: 50 }).toInt()
     ],
     asyncHandler(async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
     const { page = 1, limit = 10 } = req.query;
     const offset = (page - 1) * limit;
 
@@ -433,6 +366,7 @@ router.get('/:id',
         paymentStatus: order.payment_status,
         subtotal: parseFloat(order.subtotal),
         deliveryFee: parseFloat(order.delivery_fee),
+        discount: Number(order.discount || 0),
         total: parseFloat(order.total),
         items: items.rows.map(item => ({
             productId: item.product_id,
@@ -545,7 +479,8 @@ router.put('/:id/cancel',
         await client.query('SELECT id FROM orders WHERE id=$1 FOR UPDATE', [id]);
         const changed = await client.query(`UPDATE orders SET status='cancelled', payment_status='cancelled'
             WHERE id=$1 AND status=ANY($2) AND payment_status IN ('pending','pending_delivery','failed')
-            AND NOT EXISTS (SELECT 1 FROM payments WHERE order_id=$1 AND method='sentoo' AND transaction_id IS NOT NULL AND status <> 'failed')
+            AND NOT EXISTS (SELECT 1 FROM payments WHERE order_id=$1 AND
+                (status IN ('paid','refunded') OR (method='sentoo' AND transaction_id IS NOT NULL AND status <> 'failed')))
             RETURNING id`, [id, cancellableStatuses]);
         if (!changed.rowCount) {
             await client.query('ROLLBACK');
@@ -563,6 +498,7 @@ router.put('/:id/cancel',
         await client.query('COMMIT');
     } catch (err) {
         await client.query('ROLLBACK');
+        if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
         throw err;
     } finally {
         client.release();

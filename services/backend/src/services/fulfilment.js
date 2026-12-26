@@ -40,32 +40,13 @@ async function runs(admin=false,asOf=null) {
     return admin ? rows : rows.filter(r=>r.available>0);
 }
 
-// Directus stores size and colour stock in a JSON array, not the legacy SKU table.
-const key = value => String(value ?? '').trim().toLowerCase().replace(/\s+/g,'');
-function reserveVariant(product,item) {
-    const rows = product.variants;
-    if (!Array.isArray(rows) || !rows.some(v=>v?.size && v.stockQuantity!=null)) return null;
-    const variant=rows.find(v=>v && key(v.size)===key(item.size) && key(v.color)===key(item.color));
-    if (!variant?.inStock || !Number.isInteger(Number(variant.stockQuantity)) || Number(variant.stockQuantity)<item.quantity)
-        throw {statusCode:409,message:'This size or color is unavailable. Please review your cart.'};
-    variant.stockQuantity=Number(variant.stockQuantity)-item.quantity;
-    variant.inStock=variant.stockQuantity>0;
-    product.variantChanged=true;
-    return variant;
-}
+const { lockProducts, restoreLine, saveProducts } = require('../utils/orderInventory');
 
-async function restoreStock(client,id) {
-    const {rows}=await client.query('SELECT * FROM order_items WHERE order_id=$1 ORDER BY product_id',[id]);
-    for (const item of rows) {
-        const {rows:[product]}=await client.query(`UPDATE products SET stock_quantity=stock_quantity+$1,
-            in_stock=true WHERE id=$2 RETURNING to_jsonb(products)->'variants' AS variants`,[item.quantity,item.product_id]);
-        if (!item.reserved_variant || !Array.isArray(product?.variants)) continue;
-        const variant=product.variants.find(v=>v && key(v.size)===key(item.size) && key(v.color)===key(item.color));
-        if (!variant) throw new Error('Reserved variant missing from catalog');
-        variant.stockQuantity=Number(variant.stockQuantity)+item.quantity;
-        variant.inStock=true;
-        await client.query('UPDATE products SET variants=$1 WHERE id=$2',[JSON.stringify(product.variants),item.product_id]);
-    }
+async function restoreStock(client, id) {
+    const { rows } = await client.query('SELECT * FROM order_items WHERE order_id = $1 ORDER BY product_id', [id]);
+    const products = await lockProducts(client, rows.map(item => item.product_id));
+    for (const item of rows) restoreLine(products.get(item.product_id), item);
+    await saveProducts(client, products);
 }
 
 // Releases unstarted or definitively failed attempts. An unverified bank charge
@@ -76,8 +57,8 @@ async function expireReservations() {
         await client.query('BEGIN');
         const {rows} = await client.query(`SELECT id FROM orders o WHERE reserved_until<=now()
             AND status IN ('pending','awaiting_payment') AND payment_status IN ('pending','failed')
-            AND NOT EXISTS (SELECT 1 FROM payments WHERE order_id=o.id AND method='sentoo'
-                AND transaction_id IS NOT NULL AND status='pending')
+            AND NOT EXISTS (SELECT 1 FROM payments WHERE order_id=o.id AND
+                (status IN ('paid','refunded') OR (method='sentoo' AND transaction_id IS NOT NULL AND status='pending')))
             ORDER BY reserved_until LIMIT 50 FOR UPDATE SKIP LOCKED`);
         for (const {id} of rows) {
             await restoreStock(client,id);
@@ -91,4 +72,4 @@ async function expireReservations() {
     } finally { client.release(); }
 }
 
-module.exports = {reserveVariant, restoreStock, validPoint, zoneAt, runs, expireReservations};
+module.exports = {restoreStock, validPoint, zoneAt, runs, expireReservations};

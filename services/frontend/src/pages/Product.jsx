@@ -1,13 +1,12 @@
-import { FreeMinimum } from '../hooks/useDeliveryZones'
+import { useStoreContact } from '../hooks/useStoreContact'
 import ProductGallery from '../components/BraGallery'
-import { changeBraVariant, coverColor, getBraViews, initialBraVariant } from '../utils/braGallery'
-import { availableBraVariants, compareSizes, normalizeBraColor, normalizeBraSize, soldOutBraColors } from '../utils/braFilters'
+import { changeBraVariant, coverColor, initialBraVariant } from '../utils/braGallery'
+import { availableBraVariants, compareSizes, normalizeBraColor, soldOutBraColors } from '../utils/braFilters'
 import ProductImage from '../components/ProductImage'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import { useState, useEffect, useMemo } from 'react'
 import { useProduct, useProductsByCategory } from '../hooks/useProducts'
 import { cartStore } from '../stores/cartStore'
-import { useStoreContact } from '../hooks/useStoreContact'
 import { getProductInquiryUrl } from '../utils/whatsapp'
 import { useAuth } from '../contexts/AuthContext'
 
@@ -17,20 +16,35 @@ const swatches = {
   'dark red': '#74223b', habano: '#a57456'
 }
 
+const optionsOf = value => String(value || '').split(/[,;|]/).map(s => s.trim()).filter(Boolean)
+
 function Product() {
-  const { chat } = useStoreContact()
   const { id } = useParams()
+  return <ProductDetail key={id} id={id} />
+}
+
+function ProductDetail({ id }) {
+  const { chat } = useStoreContact()
   const [filters, setFilters] = useSearchParams()
   const [otherSize, setOtherSize] = useState('')
   const [otherColor, setOtherColor] = useState('')
   const [selectionNotice, setSelectionNotice] = useState('')
   const [quantity, setQuantity] = useState(1)
+  const [adding, setAdding] = useState(false)
+  const [added, setAdded] = useState(false)
+  const [cart, setCart] = useState(cartStore.getCart)
+  const [reviewStatus, setReviewStatus] = useState('loading')
+  const [reviewRefresh, setReviewRefresh] = useState(0)
+  const [reviewPage, setReviewPage] = useState(1)
+  const [reviewPages, setReviewPages] = useState(0)
+  const [reviewError, setReviewError] = useState('')
+  useEffect(() => { setCart(cartStore.getCart()); return cartStore.subscribe(setCart) }, [])
   const [reviews, setReviews] = useState([])
   const [reviewSummary, setReviewSummary] = useState(null)
   const [showReviewForm, setShowReviewForm] = useState(false)
   const [reviewForm, setReviewForm] = useState({ rating: 5, title: '', comment: '' })
   const [reviewSubmitting, setReviewSubmitting] = useState(false)
-  const { user, isAuthenticated, token } = useAuth()
+  const { isAuthenticated, token } = useAuth()
 
   // Product detail includes the gallery and variant stock from Directus.
   const { data: product, isLoading, error, refetch } = useProduct(id)
@@ -39,11 +53,11 @@ function Product() {
   const categorySlug = product?.category?.slug || product?.categorySlug
 
   const isBra = categorySlug === 'bras'
-  const showGallery = isBra || (categorySlug === 'bloqueador' && product.galleryViews?.length > 0)
+  const showGallery = isBra || product?.galleryViews?.length > 0
   const braVariants = useMemo(() => isBra ? availableBraVariants(product) : [], [isBra, product])
   // Resolve the URL against fresh inventory before displaying a photo or enabling purchase.
   const chosenVariant = isBra
-    ? initialBraVariant(product, braVariants, normalizeBraSize(filters.get('size')), filters.get('color'))
+    ? initialBraVariant(product, braVariants, filters.get('size'), filters.get('color'))
     : undefined
   const selectedSize = isBra ? chosenVariant?.size || '' : otherSize
   const soldColors = isBra ? soldOutBraColors(product, braVariants) : []
@@ -54,7 +68,7 @@ function Product() {
 
   // Fetch related products from same category
   const { data: relatedData } = useProductsByCategory(categorySlug, {
-    limit: 5,
+    limit: 12,
     enabled: !!categorySlug
   })
 
@@ -63,32 +77,41 @@ function Product() {
     if (!relatedData?.products || !product) return []
     return relatedData.products
       .filter(p => p.id !== product.id && (product.legacyId == null || p.legacyId !== product.legacyId))
+      .sort((a,b) => Number(b.inStock) - Number(a.inStock))
       .slice(0, 4)
   }, [relatedData?.products, product])
 
   useEffect(() => {
     if (!product) return
-    setQuantity(1)
-    setSelectionNotice('')
+    const requested = Number(filters.get('quantity'))
     if (!isBra) {
-      setOtherColor(product.color || '')
-      setOtherSize(product.size || '')
+      const first = product.variants?.find(v => v?.inStock && v.stockQuantity > 0)
+      const sizes = optionsOf(product.size), colors = optionsOf(product.color)
+      setOtherColor(first?.color || (colors.length === 1 ? colors[0] : ''))
+      setOtherSize(first?.size || (sizes.length === 1 ? sizes[0] : ''))
     }
+    setQuantity(!product.variants?.length && Number.isInteger(requested) && requested > 0 &&
+      requested <= Math.min(99, product.stockQuantity ?? 1) ? requested : 1)
+    setSelectionNotice('')
   }, [product, isBra])
 
-  // Fetch reviews
   useEffect(() => {
-    if (!product) return
-    fetch(`/api/reviews/product/${product.id}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(data => {
-        if (data) {
-          setReviews(data.reviews || [])
-          setReviewSummary(data.summary || null)
-        }
-      })
-      .catch(() => {})
-  }, [product])
+    if (!product?.id) return
+    const controller = new AbortController()
+    setReviewStatus('loading')
+    fetch('/api/reviews/product/' + product.id + '?page=' + reviewPage, { signal: controller.signal })
+      .then(async r => {
+        if (!r.ok) throw new Error('Review service unavailable')
+        const data = await r.json()
+        if (!Array.isArray(data.reviews) || !data.summary) throw new Error('Missing reviews')
+        if (controller.signal.aborted) return
+        setReviews(data.reviews)
+        setReviewSummary(data.summary)
+        setReviewPages(data.pagination?.totalPages || 0)
+        setReviewStatus('ready')
+      }).catch(() => { if (!controller.signal.aborted) setReviewStatus('error') })
+    return () => controller.abort()
+  }, [product?.id, reviewRefresh, reviewPage])
 
   const handleReviewSubmit = async (e) => {
     e.preventDefault()
@@ -102,14 +125,15 @@ function Product() {
       })
       const data = await res.json()
       if (res.ok) {
-        setReviews(prev => [{ ...data.review, author: `${user.firstName} ${user.lastName?.charAt(0)}.` }, ...prev])
-        setReviewSummary(prev => prev ? { ...prev, totalReviews: prev.totalReviews + 1 } : prev)
+        setReviewPage(1)
+        setReviewRefresh(v => v + 1)
+        setReviewError('')
         setShowReviewForm(false)
         setReviewForm({ rating: 5, title: '', comment: '' })
       } else {
-        alert(data.error || 'Failed to submit review')
+        setReviewError(data.error || 'Failed to submit review')
       }
-    } catch { alert('Failed to submit review') }
+    } catch { setReviewError('Failed to submit review. Try again.') }
     finally { setReviewSubmitting(false) }
   }
 
@@ -139,26 +163,38 @@ function Product() {
     )
   }
 
-  const whatsappUrl = getProductInquiryUrl({ name: product.name, ref: product.ref, size: selectedSize, color: selectedColor }, chat)
-
-  const unavailable = product.inStock === false || (isBra && !chosenVariant)
-  const remaining = isBra ? chosenVariant?.stockQuantity : product.stockQuantity
-  const maxQuantity = remaining == null ? Infinity : Number(remaining)
-  const handleAddToCart = () => {
-    if (unavailable || quantity > maxQuantity) return
-    const image = isBra
-      ? (!referenceOnly && getBraViews(product, selectedColor)[0]?.url) || '/images/photo-pending.svg'
-      : product.image
-    cartStore.addItem({ ...product, image }, quantity, selectedSize, selectedColor)
-  }
-
+  // The legacy fragrance import filled every missing gender with 'unisex'.
+  const displayGender = categorySlug === 'colonias' && /^unisex$/i.test(product.gender?.trim()) ? null : product.gender
+  const garment = ['panties', 'shapewear'].includes(categorySlug)
+  const others = !isBra ? (product.variants || []).filter(v => v?.inStock && v.stockQuantity > 0) : []
   const sizes = isBra ? [...new Set(braVariants
     .filter(v => !selectedColor || normalizeBraColor(v.color) === normalizeBraColor(selectedColor))
-    .map(v => v.size))].sort(compareSizes) : product.size
-    ? [product.size]
-    : ['panties', 'shapewear'].includes(categorySlug) ? ['S', 'M', 'L', 'XL', 'XXL'] : []
+    .map(v => v.size))].sort(compareSizes) : others.length ? [...new Set(others
+      .filter(v => (v.color || '') === selectedColor).map(v => v.size).filter(Boolean))] : optionsOf(product.size)
   const colors = isBra ? [...new Map(braVariants.filter(v => v.color)
-    .map(v => [normalizeBraColor(v.color), v.color])).values()] : product.color ? [product.color] : []
+    .map(v => [normalizeBraColor(v.color), v.color])).values()] :
+    others.length ? [...new Set(others.map(v => v.color).filter(Boolean))] : optionsOf(product.color)
+  const choice = isBra ? chosenVariant : others.find(v => (v.size || '') === selectedSize && (v.color || '') === selectedColor)
+  const price = Number(choice?.price ?? product.price)
+  const pricePending = !Number.isFinite(price) || price <= 0
+  const missingOption = !isBra && Boolean((sizes.length && !selectedSize) || (colors.length && !selectedColor) ||
+    (garment && !sizes.length) || (product.variants?.length && !choice))
+  const remaining = choice?.stockQuantity ?? product.stockQuantity
+  const needsBraSelection = isBra && !chosenVariant && !soldColor && braVariants.length > 0
+  const unavailable = product.inStock === false || (remaining != null && remaining <= 0) || (isBra && !chosenVariant)
+  const reserved = cart.find(i => String(i.id) === String(product.id) && i.size === selectedSize && i.color === selectedColor)?.quantity || 0
+  const maxQuantity = Math.max(0, Math.min(99, remaining ?? 99) - reserved)
+  const canAdd = !unavailable && !pricePending && !missingOption && quantity <= maxQuantity && !adding
+  const whatsappUrl = getProductInquiryUrl({ name: product.name, ref: product.ref, size: selectedSize, color: selectedColor, quantity }, chat)
+  const handleAddToCart = async () => {
+    if (!canAdd) return
+    setAdding(true)
+    const success = await cartStore.addItem({ ...product, price, stockQuantity: remaining }, quantity, selectedSize, selectedColor)
+    setAdding(false)
+    setAdded(success)
+    if (success) setQuantity(1)
+  }
+
   const referenceOnly = isBra && colors.length + soldColors.length > 1 && !coverColor(product) && !!selectedColor &&
     !product.galleryViews?.some(photo => normalizeBraColor(photo.color) === normalizeBraColor(selectedColor))
   const selectVariant = choice => {
@@ -172,6 +208,7 @@ function Product() {
       ? 'Size changed to ' + next.size + ' for ' + next.color + '.'
       : choice.size && selectedColor && next.color !== selectedColor
         ? 'Color changed to ' + next.color + ' for size ' + next.size + '.' : '')
+    setAdded(false)
     setQuantity(1)
     setFilters(params, { replace: true, preventScrollReset: true })
   }
@@ -224,7 +261,7 @@ function Product() {
                 </div>
               )}
               <div style={{ position: 'relative' }}>
-                {showGallery ? <ProductGallery product={product} color={isBra ? selectedColor : ''}
+                {showGallery ? <ProductGallery product={product} color={selectedColor}
                   referenceOnly={referenceOnly} key={product.id + ':' + selectedColor} /> : (
                   <ProductImage product={product} alt={product.name}
                     style={{ width: '100%', height: 'min(500px, 65vh)', objectFit: 'contain', borderRadius: '10px', background: 'var(--light-cream)' }} />
@@ -232,7 +269,7 @@ function Product() {
                 {/* Stock badge */}
                 {unavailable && (
                   <div style={{ position: 'absolute', top: '15px', left: '15px', background: '#dc3545', color: '#fff', padding: '6px 14px', borderRadius: '4px', fontSize: '12px', fontWeight: '600' }}>
-                    {isBra && !soldColor && braVariants.length ? 'Select an available size and color' : 'Out of Stock'}
+                    {needsBraSelection ? 'Select an available size and color' : 'Out of Stock'}
                   </div>
                 )}
                 {product.badge && (
@@ -263,21 +300,21 @@ function Product() {
               </p>
               {/* Price with sale/discount display */}
               <div style={{ marginBottom: '25px' }}>
-                {product.compareAtPrice && product.compareAtPrice > product.price ? (
+                {pricePending ? <Link to="/contact">Ask us to confirm the price</Link> : product.compareAtPrice && product.compareAtPrice > price ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
                     <span style={{ fontSize: '28px', fontWeight: '600', color: '#c0392b' }}>
-                      XCG {product.price}
+                      XCG {price}
                     </span>
                     <span style={{ fontSize: '18px', color: 'var(--text-tertiary)', textDecoration: 'line-through' }}>
                       XCG {product.compareAtPrice}
                     </span>
                     <span style={{ background: '#c0392b', color: '#fff', padding: '3px 10px', borderRadius: '4px', fontSize: '13px', fontWeight: '600' }}>
-                      -{Math.round((1 - product.price / product.compareAtPrice) * 100)}%
+                      -{Math.round((1 - price / product.compareAtPrice) * 100)}%
                     </span>
                   </div>
                 ) : (
                   <span style={{ fontSize: '28px', fontWeight: '600', color: 'var(--charcoal)' }}>
-                    XCG {product.price}
+                    XCG {price}
                   </span>
                 )}
               </div>
@@ -299,7 +336,7 @@ function Product() {
                         type="button"
                         key={size}
                         aria-pressed={selectedSize === size}
-                        onClick={() => isBra ? selectVariant({ size }) : setOtherSize(size)}
+                        onClick={() => { setAdded(false); setQuantity(1); isBra ? selectVariant({ size }) : setOtherSize(size) }}
                         style={{
                           padding: '10px 18px',
                           border: selectedSize === size ? '2px solid var(--dark)' : '1px solid var(--border)',
@@ -336,7 +373,7 @@ function Product() {
                       <button
                         key={color}
                         aria-pressed={selectedColor === color}
-                        onClick={() => { setOtherColor(color); setQuantity(1) }}
+                        onClick={() => { setOtherColor(color); setAdded(false); if (others.length) setOtherSize(others.find(v => v.color === color)?.size || ''); setQuantity(1) }}
                         style={{
                           padding: '10px 18px',
                           border: selectedColor === color ? '2px solid var(--dark)' : '1px solid var(--border)',
@@ -362,6 +399,7 @@ function Product() {
                 </label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <button
+                    aria-label="Decrease quantity" disabled={unavailable || quantity <= 1 || adding}
                     onClick={() => setQuantity(Math.max(1, quantity - 1))}
                     style={{ width: '40px', height: '40px', border: '1px solid var(--border)', background: 'var(--white)', cursor: 'pointer', fontSize: '18px', borderRadius: '5px' }}
                   >
@@ -369,7 +407,7 @@ function Product() {
                   </button>
                   <span style={{ padding: '0 20px', fontSize: '16px', fontWeight: '500' }}>{quantity}</span>
                   <button
-                    disabled={unavailable || quantity >= maxQuantity}
+                    aria-label="Increase quantity" disabled={unavailable || pricePending || missingOption || quantity >= maxQuantity || adding}
                     onClick={() => setQuantity(Math.min(maxQuantity, quantity + 1))}
                     style={{ width: '40px', height: '40px', border: '1px solid var(--border)', background: 'var(--white)', cursor: 'pointer', fontSize: '18px', borderRadius: '5px' }}
                   >
@@ -378,17 +416,19 @@ function Product() {
                 </div>
               </div>
 
+              {added && reserved > 0 && <p role="status">Added to cart · {reserved} in cart. <Link to="/checkout">View checkout</Link></p>}
+              {missingOption && !unavailable && <p role="status">Choose an available option or <Link to="/contact">ask us to confirm the size</Link>.</p>}
               {/* Action Buttons */}
               <div style={{ display: 'flex', gap: '15px', marginBottom: '30px', flexWrap: 'wrap' }}>
                 <button
                   className="btn-shop"
                   style={{ flex: '1 1 200px', opacity: unavailable ? 0.5 : 1 }}
                   onClick={handleAddToCart}
-                  disabled={unavailable || quantity > maxQuantity}
+                  disabled={!canAdd}
                 >
-                  {unavailable ? 'Out of Stock' : 'Add to Cart'}
+                  {needsBraSelection ? 'Choose size and color' : unavailable ? 'Out of Stock' : pricePending ? 'Price pending' : adding ? 'Adding…' : missingOption ? 'Select available options' : maxQuantity === 0 ? 'All available units in cart' : 'Add to Cart'}
                 </button>
-                {(!isBra || !unavailable) && <a
+                {!unavailable && !pricePending && !missingOption && <a
                   href={whatsappUrl}
                   className="btn-whatsapp"
                   target="_blank"
@@ -426,13 +466,13 @@ function Product() {
               )}
 
               {/* Product Specs — volume, concentration, SPF, material, compression, etc. */}
-              {(product.volume || product.concentration || product.spf || product.material || product.compression || product.gender || product.fragranceFamily || product.skinType || product.keyIngredients) && (
+              {(product.volume || product.concentration || product.spf || product.material || product.compression || displayGender || product.fragranceFamily || product.skinType || product.keyIngredients) && (
                 <div style={{ marginBottom: '25px', padding: '20px', background: 'var(--cream-bg)', borderRadius: '8px' }}>
                   <h4 style={{ fontSize: '14px', fontWeight: '600', marginBottom: '15px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Specifications</h4>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '13px' }}>
                     {product.volume && <div><span style={{ color: 'var(--text-tertiary)' }}>Volume:</span> {product.volume}</div>}
                     {product.concentration && <div><span style={{ color: 'var(--text-tertiary)' }}>Concentration:</span> {product.concentration}</div>}
-                    {product.gender && <div><span style={{ color: 'var(--text-tertiary)' }}>For:</span> {product.gender}</div>}
+                    {displayGender && <div><span style={{ color: 'var(--text-tertiary)' }}>For:</span> {displayGender}</div>}
                     {product.fragranceFamily && <div><span style={{ color: 'var(--text-tertiary)' }}>Family:</span> {product.fragranceFamily}</div>}
                     {product.spf && <div><span style={{ color: 'var(--text-tertiary)' }}>SPF:</span> {product.spf}</div>}
                     {product.skinType && <div><span style={{ color: 'var(--text-tertiary)' }}>Skin Type:</span> {product.skinType}</div>}
@@ -451,15 +491,15 @@ function Product() {
               <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '25px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
                   <i className="fas fa-truck" style={{ color: 'var(--muted-gold)' }}></i>
-                  <span style={{ fontSize: '13px' }}>Free delivery in eligible zones on orders from XCG <FreeMinimum /></span>
+                  <span style={{ fontSize: '13px' }}><Link to="/shipping">Check delivery options for your area</Link></span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
                   <i className="fas fa-undo" style={{ color: 'var(--muted-gold)' }}></i>
-                  <span style={{ fontSize: '13px' }}>Easy returns within 7 days</span>
+                  <span style={{ fontSize: '13px' }}><Link to="/terms">Read the return conditions</Link></span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <i className="fas fa-shield-alt" style={{ color: 'var(--muted-gold)' }}></i>
-                  <span style={{ fontSize: '13px' }}>100% authentic Colombian products</span>
+                  <span style={{ fontSize: '13px' }}><Link to="/contact">Ask us about this product</Link></span>
                 </div>
               </div>
             </div>
@@ -470,13 +510,13 @@ function Product() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px' }}>
               <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '28px' }}>
                 Customer Reviews
-                {reviewSummary && reviewSummary.totalReviews > 0 && (
+                {reviewStatus === 'ready' && reviewSummary && reviewSummary.totalReviews > 0 && (
                   <span style={{ fontSize: '16px', fontWeight: '400', color: 'var(--dark-warmth)', marginLeft: '15px' }}>
                     ({reviewSummary.totalReviews} review{reviewSummary.totalReviews !== 1 ? 's' : ''})
                   </span>
                 )}
               </h2>
-              {isAuthenticated && !showReviewForm && (
+              {isAuthenticated && !showReviewForm && reviewStatus === 'ready' && (
                 <button onClick={() => setShowReviewForm(true)} className="btn-shop" style={{ padding: '10px 25px', fontSize: '13px' }}>
                   Write a Review
                 </button>
@@ -510,6 +550,7 @@ function Product() {
               </div>
             )}
 
+            {reviewError && <p role="alert">{reviewError}</p>}
             {/* Review Form */}
             {showReviewForm && (
               <form onSubmit={handleReviewSubmit} style={{ padding: '25px', background: 'var(--cream-bg)', borderRadius: '10px', marginBottom: '30px' }}>
@@ -518,7 +559,7 @@ function Product() {
                   <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600' }}>Rating</label>
                   <div style={{ display: 'flex', gap: '5px' }}>
                     {[1, 2, 3, 4, 5].map(star => (
-                      <button key={star} type="button" onClick={() => setReviewForm(f => ({ ...f, rating: star }))}
+                      <button key={star} type="button" aria-pressed={star === reviewForm.rating} onClick={() => setReviewForm(f => ({ ...f, rating: star }))}
                         style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '28px', color: star <= reviewForm.rating ? 'var(--muted-gold)' : 'var(--border)' }}
                         aria-label={`Rate ${star} star${star > 1 ? 's' : ''}`}
                       >★</button>
@@ -527,13 +568,13 @@ function Product() {
                 </div>
                 <div style={{ marginBottom: '15px' }}>
                   <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600' }}>Title (optional)</label>
-                  <input type="text" value={reviewForm.title} onChange={e => setReviewForm(f => ({ ...f, title: e.target.value }))}
+                  <input aria-label="Review title" type="text" value={reviewForm.title} onChange={e => setReviewForm(f => ({ ...f, title: e.target.value }))}
                     style={{ width: '100%', padding: '10px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
                     placeholder="Summarize your experience" maxLength={200} />
                 </div>
                 <div style={{ marginBottom: '20px' }}>
                   <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600' }}>Comment (optional)</label>
-                  <textarea value={reviewForm.comment} onChange={e => setReviewForm(f => ({ ...f, comment: e.target.value }))}
+                  <textarea aria-label="Review comment" value={reviewForm.comment} onChange={e => setReviewForm(f => ({ ...f, comment: e.target.value }))}
                     style={{ width: '100%', padding: '10px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px', minHeight: '80px' }}
                     placeholder="Tell others about your experience" maxLength={2000} />
                 </div>
@@ -549,7 +590,9 @@ function Product() {
             )}
 
             {/* Review List */}
-            {reviews.length > 0 ? (
+            {reviewStatus === 'loading' ? <p role="status">Loading reviews…</p> : reviewStatus === 'error'
+              ? <p role="status">Reviews are temporarily unavailable. <button onClick={() => setReviewRefresh(v => v + 1)}>Try again</button></p>
+              : reviews.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 {reviews.map(review => (
                   <div key={review.id} style={{ padding: '20px', background: 'var(--white)', border: '1px solid var(--border-light)', borderRadius: '10px' }}>
@@ -578,10 +621,15 @@ function Product() {
               <div style={{ textAlign: 'center', padding: '40px', background: 'var(--cream-bg)', borderRadius: '10px' }}>
                 <p style={{ fontSize: '16px', marginBottom: '10px' }}>No reviews yet</p>
                 <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>
-                  {isAuthenticated ? 'Be the first to review this product!' : 'Log in to write a review'}
+                  {isAuthenticated ? 'Be the first to review this product!' : <Link to="/login">Log in to write a review</Link>}
                 </p>
               </div>
             )}
+            {reviewPages > 1 && <div>
+              <button disabled={reviewPage <= 1} onClick={() => setReviewPage(p => p - 1)}>Previous reviews</button>
+              <span> {reviewPage} / {reviewPages} </span>
+              <button disabled={reviewPage >= reviewPages} onClick={() => setReviewPage(p => p + 1)}>Next reviews</button>
+            </div>}
           </div>
 
           {/* Related Products */}
@@ -605,7 +653,7 @@ function Product() {
                       {relatedProduct.brand && <p className="product-brand">{typeof relatedProduct.brand === 'object' ? relatedProduct.brand.name : relatedProduct.brand}</p>}
                       <p className="product-ref">{relatedProduct.ref}</p>
                       <h3 className="product-name">{relatedProduct.name}</h3>
-                      <p className="product-price">XCG {relatedProduct.price}</p>
+                      <p className="product-price">{relatedProduct.price > 0 ? 'XCG ' + relatedProduct.price : 'Price pending'}</p>
                     </div>
                   </Link>
                 ))}

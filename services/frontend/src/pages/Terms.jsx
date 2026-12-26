@@ -1,43 +1,26 @@
-import { FreeMinimum } from '../hooks/useDeliveryZones'
+import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
+import { getGeneralQuestionUrl } from '../utils/whatsapp'
+import { ContactEmail, Returns, StorePolicy } from './StorePolicy'
 
-function Terms() {
+export default function Terms() {
+  const { chat } = useStoreContact()
   return (
-    <>
-      <div style={{ background: 'var(--cream-bg)', padding: '15px 0' }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 20px', fontSize: '13px' }}>
-          <Link to="/" style={{ color: 'var(--charcoal)', textDecoration: 'none' }}>Home</Link>
-          <span style={{ margin: '0 10px', color: 'var(--text-tertiary)' }}>/</span>
-          <span style={{ color: 'var(--muted-gold)' }}>Terms & Conditions</span>
-        </div>
-      </div>
-      <section style={{ padding: '60px 0', maxWidth: '800px', margin: '0 auto', paddingLeft: '20px', paddingRight: '20px' }}>
-        <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '32px', marginBottom: '30px' }}>Terms & Conditions</h1>
-        <p style={{ color: 'var(--dark-warmth)', marginBottom: '15px' }}><em>Last updated: March 2026</em></p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>1. General</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>These terms govern your use of the Unistyles Curacao website and purchases made through it. By using our website, you agree to these terms.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>2. Products & Pricing</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>All prices are in XCG (Caribbean Guilder). We strive for accuracy but reserve the right to correct pricing errors. Product images are representative; actual items may vary slightly.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>3. Orders & Payment</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Delivery requires verified payment. Cash is available for coordinated pickup. Confirm your appointment on the private tracking page.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>4. Delivery</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Delivery is available in covered zones. Free delivery on orders from XCG <FreeMinimum /> after discounts. Delivery times are estimates and not guaranteed. See our <Link to="/shipping" style={{ color: 'var(--muted-gold)' }}>Shipping Info</Link> page for details.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>5. Returns & Exchanges</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Returns are accepted within 7 days of delivery for unused items in original packaging. Contact us via WhatsApp to initiate a return. Perfumes and personal care items are non-returnable for hygiene reasons.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>6. Privacy</h3>
-        <p style={{ lineHeight: '1.8', marginBottom: '15px' }}>Your personal information is handled according to our <Link to="/privacy" style={{ color: 'var(--muted-gold)' }}>Privacy Policy</Link>.</p>
-
-        <h3 style={{ marginTop: '30px', marginBottom: '10px' }}>7. Contact</h3>
-        <p style={{ lineHeight: '1.8' }}>For questions about these terms, contact us at <a href="mailto:info@unistylescuracao.com" style={{ color: 'var(--muted-gold)' }}>info@unistylescuracao.com</a> or via WhatsApp at +5999 673 6285.</p>
-      </section>
-    </>
+    <StorePolicy title="Terms & Conditions">
+      <h2>1. General</h2>
+      <p>These terms govern your use of the UniStyles Curaçao website and purchases made through it. By using our website, you agree to these terms.</p>
+      <h2>2. Products & Pricing</h2>
+      <p>All prices are in Caribbean guilders (XCG). We reserve the right to correct pricing errors. Product photos are representative and colours may vary slightly. Please check the reference, size and colour before ordering.</p>
+      <h2>3. Orders & Payment</h2>
+      <p>Review your order total and select an available payment method at checkout. Delivery requires verified payment. Cash is available for coordinated pickup. Confirm your appointment using the private tracking link.</p>
+      <h2>4. Delivery</h2>
+      <p>Delivery fees and free delivery minimums vary by area in Curaçao. Check <Link to="/shipping">Shipping & Delivery</Link> for the available zones and estimated delivery times. The checkout uses the delivery location and the subtotal after discounts to calculate the fee.</p>
+      <h2>5. Returns & Exchanges</h2>
+      <p><Returns /></p>
+      <h2>6. Privacy</h2>
+      <p>We handle your personal information as described in our <Link to="/privacy">Privacy Policy</Link>.</p>
+      <h2>7. Contact</h2>
+      <p>If you have questions about these terms, email <ContactEmail /> or <a href={getGeneralQuestionUrl(chat)} target="_blank" rel="noopener noreferrer">contact us on WhatsApp</a>.</p>
+    </StorePolicy>
   )
 }
-
-export default Terms

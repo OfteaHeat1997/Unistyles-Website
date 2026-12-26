@@ -29,7 +29,7 @@ export function readBraFilters(params) {
         if (/^\d+(?:\.\d+)?$/.test(value)) filters[key] = value
         break
       case 'sort':
-        if (['price-low', 'price-high', 'newest'].includes(value)) filters.sort = value
+        if (['price-low', 'price-high'].includes(value)) filters.sort = value
         break
       case 'show':
         if (Number.isSafeInteger(+value) && +value > 9 && +value % 9 === 0) filters.show = +value

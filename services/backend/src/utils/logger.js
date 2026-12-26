@@ -59,7 +59,7 @@ function requestLogger(req, res, next) {
         const duration = Date.now() - start;
         const logData = {
             method: req.method,
-            url: req.originalUrl,
+            url: req.path,
             status: res.statusCode,
             duration: `${duration}ms`,
             ip: req.ip,

@@ -87,7 +87,7 @@ app.use(cors({
     origin: corsAllowlist,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Cart-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Cart-Id', 'X-Receipt'],
 }));
 
 // Rate limiting
@@ -108,10 +108,17 @@ app.use('/api/', limiter);
 // Stricter rate limit for auth routes
 const authLimiter = rateLimit({
     windowMs: 60 * 60 * 1000, // 1 hour
-    max: 10, // limit each IP to 10 login attempts per hour
+    max: 10, // limit unsuccessful sign-ins per hour
+    skipSuccessfulRequests: true,
     message: { error: 'Too many login attempts, please try again later.' },
 });
 app.use('/api/auth/login', authLimiter);
+const accountMailLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 10,
+    message: { error: 'Too many account requests. Try again later.' }
+});
+app.use(['/api/auth/register', '/api/auth/resend-verification', '/api/auth/forgot-password',
+    '/api/auth/reset-password', '/api/auth/verify-email', '/api/users/password'], accountMailLimiter);
 
 // Stricter rate limit for coupon validation (prevent enumeration)
 const couponLimiter = rateLimit({
@@ -128,7 +135,7 @@ const reviewLimiter = rateLimit({
     max: 10, // 10 reviews per hour
     message: { error: 'Too many reviews submitted, please try again later.' },
 });
-app.use('/api/reviews', reviewLimiter);
+app.use('/api/reviews', (req, res, next) => req.method === 'POST' ? reviewLimiter(req, res, next) : next());
 
 // ===========================================
 // GENERAL MIDDLEWARE
@@ -148,7 +155,8 @@ app.use(compression());
 // Logging — structured logger + morgan for access logs
 app.use(requestLogger);
 if (process.env.NODE_ENV !== 'test') {
-    app.use(morgan('combined'));
+    morgan.token('safe-path', req => req.path);
+    app.use(morgan(':method :safe-path :status :response-time ms'));
 }
 
 // Capture raw body for WhatsApp webhook signature verification
@@ -250,11 +258,25 @@ io.on('connection', (socket) => {
 // Make io accessible to routes
 app.set('io', io);
 
-const expandRoutes = () => require('./utils/db').query('SELECT expand_routes()').catch(err=>logger.error('Calendar refresh failed',{code:err.code}));
-expandRoutes();
-setInterval(expandRoutes, 86400000).unref();
-const { expireReservations } = require('./services/fulfilment');
-setInterval(() => expireReservations().catch(err=>logger.error('Reservation release failed',{code:err.code})),60000).unref();
+// Catalog and cart can serve traffic independently of a delivery rollout.
+// Only start background work after the existing delivery schema is ready.
+async function startDispatch() {
+    const database = require('./utils/db');
+    const { rows: [state] } = await database.query(`
+        SELECT to_regclass('orders') IS NOT NULL AND to_regclass('delivery_runs') IS NOT NULL
+           AND to_regclass('order_items') IS NOT NULL AND to_regclass('products') IS NOT NULL
+           AND to_regprocedure('expand_routes()') IS NOT NULL AS ready`);
+    if (!state?.ready) {
+        logger.warn('Dispatch jobs paused pending coordinated store setup.');
+        return;
+    }
+    const expandRoutes = () => database.query('SELECT expand_routes()').catch(err => logger.error('Calendar refresh failed', { code: err.code }));
+    const { expireReservations } = require('./services/fulfilment');
+    expandRoutes();
+    setInterval(expandRoutes, 86400000).unref();
+    setInterval(() => expireReservations().catch(err => logger.error('Reservation release failed', { code: err.code })), 60000).unref();
+}
+startDispatch().catch(err => logger.error('Unable to verify dispatch setup', { code: err.code }));
 
 server.listen(PORT, () => {
     logger.info(`Unistyles API Server started`, { port: PORT, mode: process.env.NODE_ENV || 'development' });

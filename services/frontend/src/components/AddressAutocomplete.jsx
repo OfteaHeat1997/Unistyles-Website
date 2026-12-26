@@ -46,7 +46,10 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
       }
     }
     document.addEventListener('mousedown', onClick)
-    return () => document.removeEventListener('mousedown', onClick)
+    return () => {
+      abortRef.current?.abort()
+      document.removeEventListener('mousedown', onClick)
+    }
   }, [])
 
   const handleInput = (e) => {
@@ -57,25 +60,33 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
     setResults([])
     setOpen(false)
     abortRef.current?.abort()
+    setLoading(false)
   }
 
   const search = async () => {
     const next=value.trim()
-    if(next.length<3 || Date.now()-lastSearch.current<1000) return
+    if(loading || next.length<3 || Date.now()-lastSearch.current<1000) return
     lastSearch.current=Date.now()
     setError('')
-      const ctrl = new AbortController()
-      abortRef.current = ctrl
-      setLoading(true)
-      try {
-        const data = await searchNominatim(next, ctrl.signal)
-        setResults(data)
-        setOpen(true)
-      } catch (err) {
-        if (err.name !== 'AbortError') setError('Could not search addresses')
-      } finally {
-        setLoading(false)
-      }
+    abortRef.current?.abort()
+    setOpen(false)
+    setResults([])
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    setLoading(true)
+    try {
+      const data = await searchNominatim(next, ctrl.signal)
+      if (ctrl.signal.aborted) return
+      const matches = data.filter(item => item?.display_name && item.lat >= 12 && item.lat <= 12.45 &&
+        item.lon >= -69.25 && item.lon <= -68.7)
+      setResults(matches)
+      setOpen(matches.length > 0)
+      if (!matches.length) setError('No matching address. Enter it manually and mark the destination on the map.')
+    } catch (err) {
+      if (!ctrl.signal.aborted && err.name !== 'AbortError') setError('Could not search addresses')
+    } finally {
+      if (abortRef.current === ctrl && !ctrl.signal.aborted) setLoading(false)
+    }
   }
 
   const handlePick = (item) => {
@@ -97,6 +108,11 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
     <div ref={containerRef} style={{ position: 'relative' }}>
       <input
         type="text"
+        aria-label="Street and house number"
+        onKeyDown={event => {
+          if (event.key === 'Escape') setOpen(false)
+          if (event.key === 'Enter') { event.preventDefault(); search() }
+        }}
         value={value}
         onChange={handleInput}
         onFocus={() => results.length > 0 && setOpen(true)}
@@ -112,7 +128,7 @@ function AddressAutocomplete({ value, onChange, onPick, placeholder = 'Start typ
         </span>
       )}
       {error && (
-        <p style={{ fontSize: '12px', color: '#c0392b', marginTop: '4px' }}>{error}</p>
+        <p role="status" style={{ fontSize: '12px', color: '#c0392b', marginTop: '4px' }}>{error}</p>
       )}
       {open && results.length > 0 && (
         <ul style={{

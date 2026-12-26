@@ -10,7 +10,9 @@ function ProductCard({ product }) {
   const { id, name, ref, price, compareAtPrice, image, badge, brand } = product
   const [isAdding, setIsAdding] = useState(false)
   const [showAdded, setShowAdded] = useState(false)
-  const soldOut = product.inStock === false
+  const soldOut = product.inStock === false || product.stockQuantity === 0
+  const options = !!(product.variants?.length || product.size || product.color || ['bras','shapewear','panties'].includes(product.category?.slug))
+  const path = '/product/' + id
 
   const whatsappUrl = getProductInquiryUrl({ name, ref }, chat)
 
@@ -22,13 +24,7 @@ function ProductCard({ product }) {
 
     setIsAdding(true)
     try {
-      await cartStore.addItem({
-        id,
-        name,
-        ref,
-        price,
-        image
-      }, 1)
+      if (!await cartStore.addItem(product, 1)) return
       setShowAdded(true)
       setTimeout(() => setShowAdded(false), 2000)
     } catch (error) {
@@ -41,9 +37,9 @@ function ProductCard({ product }) {
   const hasDiscount = compareAtPrice && compareAtPrice > price
 
   return (
-    <Link to={`/product/${id}`} className="product-card card-lift" aria-label={`${name} - XCG ${price}`}>
+    <article className="product-card card-lift">
       <div className="product-image">
-        <ProductImage product={product} alt={`${name}${brand ? ` by ${typeof brand === 'object' ? brand.name : brand}` : ''}`} loading="lazy" />
+        <Link to={path}><ProductImage product={product} alt={`${name}${brand ? ` by ${typeof brand === 'object' ? brand.name : brand}` : ''}`} loading="lazy" /></Link>
         {badge && (
           <span className={`product-badge ${badge.toLowerCase().replace(' ', '-')}`}>
             {badge}
@@ -52,22 +48,15 @@ function ProductCard({ product }) {
         {hasDiscount && !badge && (
           <span className="product-badge sale">Sale</span>
         )}
-        {!soldOut && <div className="quick-add" onClick={handleAddToCart} role="button" tabIndex={0}
-          onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleAddToCart(e)}
-          aria-label={`Quick add ${name} to cart`}>
-          {isAdding ? (
-            <span className="spinner" style={{ margin: '0 auto' }}></span>
-          ) : showAdded ? (
-            'Added to Cart ✓'
-          ) : (
-            'Quick Add'
-          )}
-        </div>}
+        {!soldOut && !options && <button type="button" className="quick-add" onClick={handleAddToCart}
+          disabled={isAdding} aria-label={'Quick add ' + name + ' to cart'}>
+          {isAdding ? 'Adding…' : showAdded ? 'Added ✓' : 'Quick Add'}
+        </button>}
       </div>
       <div className="product-info">
         {brand && <p className="product-brand">{typeof brand === 'object' ? brand.name : brand}</p>}
-        <h3 className="product-name">{name}</h3>
-        <p className="product-ref">REF {ref}</p>
+        <h3 className="product-name"><Link to={path}>{name}</Link></h3>
+        {ref && <p className="product-ref">{/^REF\b/i.test(ref) ? ref : 'REF ' + ref}</p>}
         <div className="product-price-row">
           {hasDiscount && (
             <span className="price-original">XCG {compareAtPrice}</span>
@@ -77,14 +66,14 @@ function ProductCard({ product }) {
           </span>
         </div>
         <div className="product-actions">
-          <button
+          {options && !soldOut ? <Link className="btn-add-cart" to={path}>Select options</Link> : <button
             className="btn-add-cart"
             onClick={handleAddToCart}
             disabled={soldOut || isAdding}
           >
             {soldOut ? 'Out of Stock' : isAdding ? 'Adding...' : showAdded ? 'Added ✓' : 'Add to Cart'}
-          </button>
-          {!soldOut && <a
+          </button>}
+          {!soldOut && !options && <a
             href={whatsappUrl}
             className="btn-wa-order"
             target="_blank"
@@ -99,7 +88,7 @@ function ProductCard({ product }) {
           </a>}
         </div>
       </div>
-    </Link>
+    </article>
   )
 }
 

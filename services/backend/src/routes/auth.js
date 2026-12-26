@@ -6,20 +6,49 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
 const { body, validationResult } = require('express-validator');
-const { generateToken, generateRefreshToken, authenticate, blacklistToken } = require('../middleware/auth');
+const { authenticate } = require('../middleware/auth');
+const sessions = require('../services/accountSessions');
+const { passwordRule, validationMessages } = require('../utils/accountValidation');
+
+router.use((req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+});
+
+function sessionError(res, error) {
+    return error.statusCode === 401
+        ? res.status(401).json({ error: 'Please sign in again.' })
+        : res.status(503).json({ error: 'Account service is temporarily unavailable.' });
+}
 const { asyncHandler } = require('../middleware/errorHandler');
 const db = require('../utils/db');
+
+// Public feature flags only. Never return table names, account data or credentials.
+router.get('/availability', asyncHandler(async (req, res) => {
+    const { rows: [state] } = await db.query(`
+        SELECT count(*) = 8 AS ready FROM pg_attribute
+        WHERE attrelid = to_regclass('users') AND NOT attisdropped
+          AND attname IN ('id','email','password_hash','first_name','last_name','is_admin','is_verified','phone')`);
+    const signIn = state?.ready === true;
+    const accountMail = Boolean(signIn && process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD?.trim());
+    res.json({ signIn, register: accountMail, recovery: accountMail });
+}));
+
+// Do not create an account that can never be verified or promise unavailable email.
+function requireAccountEmail(req, res, next) {
+    if (!process.env.SMTP_USER?.trim() || !process.env.SMTP_PASSWORD?.trim()) {
+        return res.status(503).json({ error: 'Account email is temporarily unavailable. Please try again later or contact the store.' });
+    }
+    next();
+}
 
 // ===========================================
 // POST /api/auth/register
 // ===========================================
-router.post('/register',
+router.post('/register', requireAccountEmail,
     [
         body('email').isEmail().normalizeEmail(),
-        body('password')
-            .isLength({ min: 8 }).withMessage('Password must be at least 8 characters')
-            .matches(/[A-Z]/).withMessage('Password must contain at least one uppercase letter')
-            .matches(/[0-9]/).withMessage('Password must contain at least one number'),
+        passwordRule('password'),
         body('firstName').trim().notEmpty(),
         body('lastName').trim().notEmpty(),
         body('phone').optional().trim()
@@ -27,7 +56,7 @@ router.post('/register',
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { email, password, firstName, lastName, phone } = req.body;
@@ -64,7 +93,7 @@ router.post('/register',
                 process.env.JWT_SECRET,
                 { expiresIn: '7d' }
             );
-            const siteUrl = process.env.SITE_URL || 'http://localhost:5173';
+            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
             const verifyUrl = `${siteUrl}/verify-email?token=${verifyToken}`;
 
             const { sendVerificationEmail } = require('../utils/notifications');
@@ -73,25 +102,14 @@ router.post('/register',
                     console.error('Verification email failed:', err.message)
                 );
             }
-            console.log(`Verification email requested for ${user.email}`);
+
         } catch (err) {
             console.error('Failed to send verification email:', err.message);
         }
 
-        const token = generateToken(user);
-        const refreshToken = generateRefreshToken(user);
-
         res.status(201).json({
-            message: 'Registration successful. Please check your email to verify your account.',
-            user: {
-                id: user.id,
-                email: user.email,
-                firstName: user.first_name,
-                lastName: user.last_name,
-                role: 'customer'
-            },
-            token,
-            refreshToken
+            message: 'Please check your email to verify your account before signing in.',
+            needsVerification: true
         });
     })
 );
@@ -101,18 +119,18 @@ router.post('/register',
 // Verifies user email with token from email link
 // ===========================================
 router.post('/verify-email',
-    [body('token').notEmpty().withMessage('Verification token required')],
+    [body('token').isString().notEmpty().isLength({max: 4096}).withMessage('Verification token required')],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { token } = req.body;
 
         try {
             const jwt = require('jsonwebtoken');
-            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
 
             if (decoded.purpose !== 'email-verification') {
                 return res.status(400).json({ error: 'Invalid verification token' });
@@ -120,21 +138,18 @@ router.post('/verify-email',
 
             // Mark user as verified
             const result = await db.query(
-                'UPDATE users SET is_verified = true, updated_at = NOW() WHERE id = $1 RETURNING email',
+                'UPDATE users SET is_verified = true, updated_at = NOW() WHERE id = $1 AND is_verified IS NOT TRUE RETURNING id',
                 [decoded.id]
             );
 
             if (result.rows.length === 0) {
-                return res.status(404).json({ error: 'User not found' });
+                return res.status(400).json({ error: 'Link already used or invalid. Please sign in or request a new link.' });
             }
-
-            // Blacklist the token so it can't be reused
-            await blacklistToken(token);
 
             res.json({ message: 'Email verified successfully! You can now log in.' });
         } catch (err) {
             if (err.name === 'TokenExpiredError') {
-                return res.status(400).json({ error: 'Verification link has expired. Please register again.' });
+                return res.status(400).json({ error: 'Verification link has expired. Request a new link from Sign In.' });
             }
             return res.status(400).json({ error: 'Invalid verification token' });
         }
@@ -145,12 +160,12 @@ router.post('/verify-email',
 // POST /api/auth/resend-verification
 // Resend email verification link
 // ===========================================
-router.post('/resend-verification',
+router.post('/resend-verification', requireAccountEmail,
     [body('email').isEmail().normalizeEmail()],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { email } = req.body;
@@ -167,7 +182,7 @@ router.post('/resend-verification',
                 process.env.JWT_SECRET,
                 { expiresIn: '7d' }
             );
-            const siteUrl = process.env.SITE_URL || 'http://localhost:5173';
+            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
             const verifyUrl = `${siteUrl}/verify-email?token=${verifyToken}`;
 
             const { sendVerificationEmail } = require('../utils/notifications');
@@ -189,12 +204,12 @@ router.post('/resend-verification',
 router.post('/login',
     [
         body('email').isEmail().normalizeEmail(),
-        body('password').notEmpty()
+        body('password').isString().notEmpty().isLength({ max: 1024 })
     ],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { email, password } = req.body;
@@ -226,8 +241,9 @@ router.post('/login',
             });
         }
 
-        const token = generateToken(user);
-        const refreshToken = generateRefreshToken(user);
+        let active;
+        try { active = await sessions.start(user); }
+        catch (error) { return sessionError(res, error); }
 
         res.json({
             message: 'Login successful',
@@ -236,10 +252,9 @@ router.post('/login',
                 email: user.email,
                 firstName: user.first_name,
                 lastName: user.last_name,
-                role: user.is_admin ? 'admin' : user.logistics_role || 'customer'
+                role: user.is_admin ? 'admin' : (user.logistics_role || 'customer')
             },
-            token,
-            refreshToken
+            ...active
         });
     })
 );
@@ -248,43 +263,8 @@ router.post('/login',
 // POST /api/auth/refresh
 // ===========================================
 router.post('/refresh', asyncHandler(async (req, res) => {
-    const { refreshToken } = req.body;
-
-    if (!refreshToken) {
-        return res.status(400).json({ error: 'Refresh token required' });
-    }
-
-    try {
-        const jwt = require('jsonwebtoken');
-        const { isTokenBlacklisted } = require('../middleware/auth');
-
-        // Reject blacklisted refresh tokens (user logged out)
-        if (await isTokenBlacklisted(refreshToken)) {
-            return res.status(401).json({ error: 'Refresh token has been revoked' });
-        }
-
-        const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
-
-        const result = await db.query(
-            'SELECT * FROM users WHERE id = $1',
-            [decoded.id]
-        );
-
-        if (result.rows.length === 0) {
-            return res.status(401).json({ error: 'User not found' });
-        }
-
-        const user = result.rows[0];
-        const newToken = generateToken(user);
-        const newRefreshToken = generateRefreshToken(user);
-
-        res.json({
-            token: newToken,
-            refreshToken: newRefreshToken
-        });
-    } catch (error) {
-        return res.status(401).json({ error: 'Invalid refresh token' });
-    }
+    try { res.json(await sessions.refresh(req.body?.refreshToken)); }
+    catch (error) { return sessionError(res, error); }
 }));
 
 // ===========================================
@@ -292,7 +272,7 @@ router.post('/refresh', asyncHandler(async (req, res) => {
 // ===========================================
 router.get('/me', authenticate, asyncHandler(async (req, res) => {
     const result = await db.query(
-        'SELECT id, email, first_name, last_name, phone, is_admin, logistics_role, created_at FROM users WHERE id = $1',
+        "SELECT id, email, first_name, last_name, phone, is_admin, to_jsonb(u)->>'logistics_role' AS logistics_role, created_at FROM users u WHERE id = $1",
         [req.user.id]
     );
 
@@ -308,7 +288,7 @@ router.get('/me', authenticate, asyncHandler(async (req, res) => {
             firstName: user.first_name,
             lastName: user.last_name,
             phone: user.phone,
-            role: user.is_admin ? 'admin' : user.logistics_role || 'customer',
+            role: user.is_admin ? 'admin' : (user.logistics_role || 'customer'),
             createdAt: user.created_at
         }
     });
@@ -316,51 +296,38 @@ router.get('/me', authenticate, asyncHandler(async (req, res) => {
 
 // ===========================================
 // POST /api/auth/logout
-// Blacklists the current token so it can't be reused
-// ===========================================
-router.post('/logout', authenticate, async (req, res) => {
-    // Blacklist the current access token in Redis until it expires
-    await blacklistToken(req.token);
-
-    // Also blacklist the refresh token if provided
-    const { refreshToken } = req.body;
-    if (refreshToken) {
-        await blacklistToken(refreshToken);
-    }
-
-    res.json({ message: 'Logged out successfully' });
-});
+// Sign out even when the access token has expired. Never log the credentials.
+router.post('/logout', asyncHandler(async (req, res) => {
+    const access = (req.get('Authorization') || '').match(/^Bearer ([^\s]+)$/i)?.[1];
+    try {
+        await sessions.logout(access, req.body?.refreshToken);
+        return res.json({ message: 'Logged out successfully' });
+    } catch (error) { return sessionError(res, error); }
+}));
 
 // ===========================================
 // POST /api/auth/forgot-password
 // Sends a password reset link via email
 // ===========================================
-router.post('/forgot-password',
+router.post('/forgot-password', requireAccountEmail,
     [body('email').isEmail().normalizeEmail()],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { email } = req.body;
 
         // Find user (always return success to prevent email enumeration)
-        const result = await db.query('SELECT id, email, first_name FROM users WHERE email = $1', [email]);
+        const result = await db.query('SELECT id, email, first_name, password_hash FROM users WHERE email = $1', [email]);
 
         if (result.rows.length > 0) {
             const user = result.rows[0];
-            const jwt = require('jsonwebtoken');
-
-            // Generate a short-lived reset token (15 minutes)
-            const resetToken = jwt.sign(
-                { id: user.id, purpose: 'password-reset' },
-                process.env.JWT_SECRET,
-                { expiresIn: '15m' }
-            );
+            const resetToken = sessions.resetLinkToken(user);
 
             // Build reset URL
-            const siteUrl = process.env.SITE_URL || 'http://localhost:5173';
+            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
             const resetUrl = `${siteUrl}/reset-password?token=${resetToken}`;
 
             // Send email (best-effort, don't fail the request)
@@ -373,7 +340,6 @@ router.post('/forgot-password',
                 console.error('Failed to send password reset email:', err.message);
             }
 
-            console.log(`Password reset requested for ${email}`);
         }
 
         // Always return success (security: don't reveal if email exists)
@@ -386,50 +352,22 @@ router.post('/forgot-password',
 // Resets password using the reset token
 // ===========================================
 router.post('/reset-password',
-    [
-        body('token').notEmpty().withMessage('Reset token required'),
-        body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters')
-    ],
+    [body('token').isString().notEmpty().isLength({ max: 4096 }), passwordRule('password')],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
-        if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
-        }
-
-        const { token, password } = req.body;
-
-        try {
-            const jwt = require('jsonwebtoken');
-            const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-            if (decoded.purpose !== 'password-reset') {
-                return res.status(400).json({ error: 'Invalid reset token' });
-            }
-
-            // Hash new password
-            const passwordHash = await bcrypt.hash(password, 12);
-
-            // Update user password
-            const result = await db.query(
-                'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2 RETURNING email',
-                [passwordHash, decoded.id]
-            );
-
-            if (result.rows.length === 0) {
-                return res.status(404).json({ error: 'User not found' });
-            }
-
-            // Blacklist the reset token so it can't be reused
-            const { blacklistToken } = require('../middleware/auth');
-            await blacklistToken(token);
-
-            res.json({ message: 'Password has been reset successfully. You can now log in.' });
-        } catch (err) {
-            if (err.name === 'TokenExpiredError') {
-                return res.status(400).json({ error: 'Reset link has expired. Please request a new one.' });
-            }
-            return res.status(400).json({ error: 'Invalid or expired reset token' });
-        }
+        if (!errors.isEmpty()) return res.status(400).json({ errors: validationMessages(errors) });
+        const invalid = () => res.status(400).json({ error: 'This link expired or was already used. Request a new one.' });
+        let user;
+        try { user = await sessions.resetAccount(req.body.token); }
+        catch (error) { return error.statusCode === 401 ? invalid() : sessionError(res, error); }
+        const hash = await bcrypt.hash(req.body.password, 12);
+        // Only one use can succeed, even if requests arrive in parallel.
+        const result = await db.query(
+            'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2 AND password_hash = $3 RETURNING id',
+            [hash, user.id, user.password_hash]
+        );
+        if (!result.rows.length) return invalid();
+        res.json({ message: 'Password has been reset successfully. Please sign in again.', signInRequired: true });
     })
 );
 

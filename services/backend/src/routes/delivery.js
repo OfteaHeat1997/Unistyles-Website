@@ -8,24 +8,25 @@ const { query, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
 const db = require('../utils/db');
 
-// Internal helpers ---------------------------------------------------------
+const { getFreeShippingThreshold, deliveryCost } = require('../services/delivery');
+const { zoneAt, runs } = require('../services/fulfilment');
 
-async function getFreeShippingThreshold(client = db) {
-    const { rows } = await client.query("SELECT value FROM settings WHERE key='free_delivery_threshold'");
-    return Number(rows[0]?.value ?? 100);
+async function dispatchPolicy() {
+    const { rows: [row] } = await db.query("SELECT value FROM settings WHERE key='dispatch_policy'");
+    if (!row?.value) throw Object.assign(new Error('Delivery settings unavailable.'), { statusCode: 503 });
+    return row.value;
 }
 
-const { zoneAt, runs } = require('../services/fulfilment');
 router.post('/quote', asyncHandler(async(req,res)=>{
     const zone = await zoneAt(req.body);
     const windows = await runs();
-    const policy=(await db.query("SELECT value FROM settings WHERE key='dispatch_policy'")).rows[0].value;
+    const policy=await dispatchPolicy();
     const coordinatePickup=!(await db.query("SELECT 1 FROM delivery_runs WHERE area='pickup' LIMIT 1")).rowCount;
     res.set('Cache-Control','no-store').json({zone,policy,coordinatePickup, runs:windows.filter(r=>r.area==='pickup'||r.area===zone?.slug),
-        threshold:await getFreeShippingThreshold()});
+        threshold:await getFreeShippingThreshold(db)});
 }));
 
-router.getFreeShippingThreshold = getFreeShippingThreshold;
+router.getFreeShippingThreshold = (client = db) => getFreeShippingThreshold(client);
 
 // ===========================================
 // GET /api/delivery/zones
@@ -39,11 +40,11 @@ router.get('/zones', asyncHandler(async (req, res) => {
              WHERE is_active = true AND (slug IN ('near','far','bandabou') OR slug LIKE 'custom-%')
              ORDER BY sort_order ASC, id ASC`
         ),
-        getFreeShippingThreshold()
+        getFreeShippingThreshold(db)
     ]);
 
-    res.json({
-        policy:(await db.query("SELECT value FROM settings WHERE key='dispatch_policy'")).rows[0].value,
+    res.set('Cache-Control', 'no-store').json({
+        policy:await dispatchPolicy(),
         freeShippingThreshold: threshold,
         zones: zonesResult.rows.map(z => ({
             id: z.id,
@@ -78,17 +79,14 @@ router.get('/calculate',
 
         const [zone, threshold] = await Promise.all([
             zoneAt({lat:Number(req.query.lat),lng:Number(req.query.lng)}),
-            getFreeShippingThreshold()
+            getFreeShippingThreshold(db)
         ]);
 
         if (!zone) {
-            const free = false;
-            return res.json({ area, zone: null, fee: free ? 0 : null, requiresConfirmation: true,
-                freeShippingThreshold: threshold, qualifiesForFreeShipping: free });
+            return res.json({ area, zone: null, ...deliveryCost(null, subtotal, threshold),
+                freeShippingThreshold: threshold });
         }
-        const baseFee = parseFloat(zone.fee);
-        const qualifiesForFreeShipping = zone.free_enabled && subtotal >= threshold;
-        const fee = qualifiesForFreeShipping ? 0 : baseFee;
+        const { baseFee, fee, qualifiesForFreeShipping } = deliveryCost(zone, subtotal, threshold);
 
         res.json({
             area,

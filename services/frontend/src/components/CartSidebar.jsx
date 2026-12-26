@@ -1,6 +1,6 @@
 import { useDeliveryZones } from '../hooks/useDeliveryZones'
 import ProductImage from '../components/ProductImage'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
 import { useStoreContact } from '../hooks/useStoreContact'
@@ -22,13 +22,35 @@ function CartSidebar({ isOpen, onClose }) {
     return unsubscribe
   }, [])
 
-  const updateQuantity = (itemId, newQuantity) => {
-    cartStore.updateQuantity(itemId, newQuantity)
-  }
-
-  const removeItem = (itemId) => {
-    cartStore.removeItem(itemId)
-  }
+  const [, refresh] = useState(0)
+  const panel = useRef(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => cartStore.subscribe(() => refresh(v => v + 1)), [])
+  useEffect(() => {
+    if (!isOpen) return
+    const opener = document.activeElement
+    const bodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    panel.current?.querySelector('button')?.focus()
+    const keys = e => {
+      if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); return }
+      if (e.key !== 'Tab') return
+      const focusable = panel.current.querySelectorAll('button:not(:disabled),a[href]')
+      const first = focusable[0], last = focusable[focusable.length - 1]
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+      if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', keys)
+    cartStore.syncWithBackend()
+    return () => {
+      document.removeEventListener('keydown', keys)
+      document.body.style.overflow = bodyOverflow
+      opener?.focus()
+    }
+  }, [isOpen])
+  const busy = cartStore.isPending()
+  const problem = cartStore.getError()
 
   if (!isOpen) return null
 
@@ -51,14 +73,14 @@ function CartSidebar({ isOpen, onClose }) {
 
       {/* Cart Sidebar */}
       <div
-        className="cart-sidebar"
+        className="cart-sidebar" ref={panel} role="dialog" aria-modal="true" aria-label="Shopping cart"
         style={{
           position: 'fixed',
           top: 0,
           right: 0,
           width: '400px',
           maxWidth: '100%',
-          height: '100vh',
+          height: '100dvh',
           background: 'var(--white)',
           zIndex: 1002,
           display: 'flex',
@@ -78,7 +100,7 @@ function CartSidebar({ isOpen, onClose }) {
             Shopping Cart ({itemCount})
           </h3>
           <button
-            onClick={onClose}
+            aria-label="Close cart" onClick={onClose}
             style={{
               background: 'none',
               border: 'none',
@@ -93,7 +115,9 @@ function CartSidebar({ isOpen, onClose }) {
 
         {/* Cart Items */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
-          {cart.length === 0 ? (
+          {problem && <p role="alert">{problem} <button type="button" disabled={busy} onClick={cartStore.syncWithBackend}>Refresh cart</button></p>}
+          {busy && <p role="status">Updating cart…</p>}
+          {cart.length === 0 && !busy && !problem ? (
             <div style={{ textAlign: 'center', padding: '40px 20px' }}>
               <i className="fas fa-shopping-bag" style={{ fontSize: '48px', color: 'var(--border)', marginBottom: '20px' }}></i>
               <p style={{ color: 'var(--charcoal)', marginBottom: '20px' }}>Your cart is empty</p>
@@ -132,13 +156,15 @@ function CartSidebar({ isOpen, onClose }) {
                     </p>
                   )}
                   <p style={{ fontSize: '14px', fontWeight: '600', color: 'var(--charcoal)' }}>
-                    XCG {item.price}
+                    XCG {item.price.toFixed(2)}
+                    {(item.inStock === false || (item.stockQuantity != null && item.quantity > item.stockQuantity)) && <span role="alert"> · Check availability or remove this item</span>}
                   </p>
 
                   {/* Quantity Controls */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '10px' }}>
                     <button
-                      onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                      aria-label={['Decrease quantity for', item.name, item.size, item.color].filter(Boolean).join(' ')} disabled={busy || item.quantity <= 1}
+                      onClick={() => cartStore.updateQuantity(item.id, item.quantity - 1, item.size, item.color)}
                       style={{
                         width: '28px',
                         height: '28px',
@@ -154,7 +180,8 @@ function CartSidebar({ isOpen, onClose }) {
                       {item.quantity}
                     </span>
                     <button
-                      onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                      aria-label={['Increase quantity for', item.name, item.size, item.color].filter(Boolean).join(' ')} disabled={busy || item.inStock === false || item.quantity >= (item.stockQuantity ?? 99)}
+                      onClick={() => cartStore.updateQuantity(item.id, item.quantity + 1, item.size, item.color)}
                       style={{
                         width: '28px',
                         height: '28px',
@@ -167,7 +194,8 @@ function CartSidebar({ isOpen, onClose }) {
                       +
                     </button>
                     <button
-                      onClick={() => removeItem(item.id)}
+                      aria-label={['Remove', item.name, item.size, item.color].filter(Boolean).join(' ')} disabled={busy}
+                      onClick={() => cartStore.removeItem(item.id, item.size, item.color)}
                       style={{
                         marginLeft: 'auto',
                         background: 'none',
@@ -193,11 +221,11 @@ function CartSidebar({ isOpen, onClose }) {
               <span style={{ fontSize: '16px', fontWeight: '500' }}>Subtotal:</span>
               <span style={{ fontSize: '18px', fontWeight: '600' }}>XCG {total.toFixed(2)}</span>
             </div>
-            <p style={{ marginBottom: 14 }}>{total >= freeShippingThreshold ? 'Free delivery' : 'Add XCG ' + (freeShippingThreshold - total).toFixed(2) + ' for free delivery'} · Eligible zones only · after discounts</p>
+            {Number.isFinite(freeShippingThreshold) && <p style={{ marginBottom: 14 }}>{total >= freeShippingThreshold ? 'Free delivery' : 'Add XCG ' + (freeShippingThreshold - total).toFixed(2) + ' for free delivery'} · Eligible zones only · after discounts</p>}
             <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', marginBottom: '15px' }}>
               Shipping calculated at checkout
             </p>
-            <Link
+            {cartStore.isReady() && <><Link
               to="/checkout"
               className="btn-shop"
               onClick={onClose}
@@ -220,7 +248,7 @@ function CartSidebar({ isOpen, onClose }) {
             >
               <i className="fab fa-whatsapp"></i>
               Order via WhatsApp
-            </a>
+            </a></>}
           </div>
         )}
       </div>

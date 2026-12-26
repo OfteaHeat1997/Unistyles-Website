@@ -40,6 +40,15 @@ const transporter = nodemailer.createTransport({
 /**
  * Send order confirmation email
  */
+function lineLabel(item) {
+    return [item.productName || item.product_name, item.productSku || item.product_sku, item.size, item.color]
+        .filter(Boolean).join(' · ');
+}
+
+function escapeHtml(text) {
+    return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 async function sendOrderConfirmation(order, items) {
     const email = order.user_id ? null : order.guest_email;
 
@@ -62,7 +71,7 @@ async function sendOrderConfirmation(order, items) {
         + require('../middleware/orderAccess').privateLink(order);
 
     const itemsList = items.map(item =>
-        `- ${item.productName} (${item.size || 'N/A'}, ${item.color || 'N/A'}) x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
+        `- ${lineLabel(item)} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
     ).join('\n');
 
     const mailOptions = {
@@ -76,12 +85,14 @@ Order Number: ${order.order_number}
 Status: ${order.status}
 Track delivery: ${tracking}
 Payment Method: ${order.payment_method}
+Payment status: ${order.payment_status}
 
 Items:
 ${itemsList}
 
 Subtotal: XCG ${parseFloat(order.subtotal).toFixed(2)}
 Delivery: XCG ${parseFloat(order.delivery_fee).toFixed(2)}
+Discount: XCG ${Number(order.discount || 0).toFixed(2)}
 Total: XCG ${parseFloat(order.total).toFixed(2)}
 
 Delivery Address:
@@ -121,14 +132,16 @@ Thank you for shopping with Unistyles!
             <p><strong>Order Number:</strong> ${order.order_number}</p>
             <p><a href="${tracking}">Track delivery and payment</a></p>
             <p><strong>Payment Method:</strong> ${order.payment_method}</p>
+            <p><strong>Payment status:</strong> ${order.payment_status}</p>
             <hr>
             <p><strong>Items:</strong></p>
             ${items.map(item => `
-                <p>- ${item.productName} (${item.size || 'N/A'}, ${item.color || 'N/A'}) x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}</p>
+                <p>- ${escapeHtml(lineLabel(item))} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}</p>
             `).join('')}
             <hr>
             <p>Subtotal: XCG ${parseFloat(order.subtotal).toFixed(2)}</p>
             <p>Delivery: XCG ${parseFloat(order.delivery_fee).toFixed(2)}</p>
+            <p>Discount: XCG ${Number(order.discount || 0).toFixed(2)}</p>
             <p class="total">Total: XCG ${parseFloat(order.total).toFixed(2)}</p>
         </div>
         <a href="https://wa.me/${WHATSAPP_NUMBER.replace('+', '')}" class="whatsapp">Contact us on WhatsApp</a>
@@ -164,7 +177,7 @@ async function sendPasswordResetEmail(user, resetUrl) {
     </div>
     <div style="padding: 30px;">
         <h2>Password Reset</h2>
-        <p>Hi ${user.first_name},</p>
+        <p>Hi ${escapeHtml(user.first_name || '')},</p>
         <p>We received a request to reset your password. Click the button below to set a new password:</p>
         <p style="text-align: center; margin: 30px 0;">
             <a href="${resetUrl}" style="background: #C5A55A; color: #1A1A1A; padding: 14px 30px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;">Reset Password</a>
@@ -176,7 +189,7 @@ async function sendPasswordResetEmail(user, resetUrl) {
 
     await withRetry(
         () => transporter.sendMail(mailOptions),
-        `Password reset email to ${user.email}`
+        'Password reset email'
     );
 }
 
@@ -195,7 +208,7 @@ async function sendVerificationEmail(user, verifyUrl) {
     </div>
     <div style="padding: 30px;">
         <h2>Welcome to Unistyles!</h2>
-        <p>Hi ${user.first_name},</p>
+        <p>Hi ${escapeHtml(user.first_name || '')},</p>
         <p>Please verify your email address by clicking the button below:</p>
         <p style="text-align: center; margin: 30px 0;">
             <a href="${verifyUrl}" style="background: #C5A55A; color: #1A1A1A; padding: 14px 30px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;">Verify Email</a>
@@ -207,7 +220,7 @@ async function sendVerificationEmail(user, verifyUrl) {
 
     await withRetry(
         () => transporter.sendMail(mailOptions),
-        `Verification email to ${user.email}`
+        'Verification email'
     );
 }
 
@@ -221,7 +234,7 @@ const WHATSAPP_NUMBER = process.env.WHATSAPP_NUMBER || '+59996736285';
  */
 async function sendWhatsAppNotification(order, items) {
     const itemsList = items.map(item =>
-        `• ${item.productName} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
+        `• ${lineLabel(item)} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
     ).join('\n');
 
     const shippingAddress = typeof order.shipping_address === 'string'

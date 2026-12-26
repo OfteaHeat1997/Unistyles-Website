@@ -4,11 +4,11 @@ import DestinationMap from '../components/DestinationMap'
 import { authHeaders, mapLink, paySentoo, whatsapp } from '../utils/delivery'
 import { useState, useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-
+import { orderNumberPattern } from '../utils/checkout'
 function TrackOrder() {
   const {chat}=useStoreContact()
-  const { state } = useLocation()
-  const initial = new URLSearchParams(location.search).get('order') || ''
+  const { state, search, hash } = useLocation()
+  const initial = (new URLSearchParams(search).get('order') || '').trim().toUpperCase()
   const [orderNumber, setOrderNumber] = useState(initial)
   const [paying, setPaying] = useState(false)
   const [order, setOrder] = useState(null)
@@ -18,28 +18,47 @@ function TrackOrder() {
   const [query,setQuery]=useState(initial)
   const [refresh,setRefresh]=useState(0)
   const [issue,setIssue]=useState('missing')
-  const [receipt,setReceipt]=useState(()=>new URLSearchParams(location.hash.slice(1)).get('receipt'))
+  const [receipt,setReceipt]=useState(()=>new URLSearchParams(hash.slice(1)).get('receipt'))
   const [offline,setOffline]=useState(false)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    setOrderNumber(initial)
+    setQuery(initial)
+    setReceipt(new URLSearchParams(hash.slice(1)).get('receipt'))
+  }, [initial, hash])
   async function consent(accept){
+    if (saving || order?.readOnly) return
+    setSaving(true)
     try {
       const result=await fetch('/api/orders/'+order.id+'/redelivery',{method:'POST',
         headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify({accept,amount:Number(order.retryFee)})})
       if(!result.ok) throw new Error()
       setRefresh(n=>n+1)
-    } catch {setError('Please refresh and check the redelivery amount.')}
+    } catch {setError('Please refresh and check the redelivery amount.')} finally { setSaving(false) }
   }
-  const pickup=order?.fulfilment==='pickup'
+
   const handleSubmit=e=>{
     e.preventDefault()
-    setQuery(orderNumber.trim().toUpperCase())
+    const next = orderNumber.trim().toUpperCase()
+    if (!orderNumberPattern.test(next)) return setError('Use the order number in the format UNI-260323-0001.')
+    if (query !== next) setReceipt(null)
+    setQuery(next)
     setRefresh(n=>n+1)
   }
 
   useEffect(()=>{
-    if (!query) return
+    setOrder(null)
+    setError('')
+    setOffline(false)
+    if (!query) { setLoading(false); return }
+    if (!orderNumberPattern.test(query)) {
+      setLoading(false)
+      setError('Use the order number in the format UNI-260323-0001.')
+      return
+    }
     let stopped=false, timer
     setLoading(true)
-    setOrder(null)
+
     async function check(){
       try {
         const headers=authHeaders()
@@ -50,7 +69,13 @@ function TrackOrder() {
         if(res.status>=500 || res.status===429) throw Error()
         if(!res.ok) {
           setOrder(null)
-          setError(data.error || 'Check your private link or sign in.')
+          setOffline(false)
+          setError(data?.error || 'Check your private link or sign in.')
+          return
+        }
+        if (data?.orderNumber !== query || !Number.isFinite(data.total)) {
+          setOrder(null)
+          setError('The store could not verify the order details. Please try again.')
           return
         }
         if(receipt){
@@ -70,17 +95,22 @@ function TrackOrder() {
   },[query,refresh,receipt])
 
   async function report(){
+    if (saving || order?.readOnly) return
+    setSaving(true)
     try {
       const result=await fetch('/api/orders/'+order.id+'/issue',{method:'POST',
         headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify({issue})})
       if(!result.ok) throw new Error()
       setRefresh(n=>n+1)
-    } catch {setError('Could not send your report. Contact the store.')}
+    } catch {setError('Could not send your report. Contact the store.')} finally { setSaving(false) }
   }
 
   const active = order && !['cancelled', 'delivered'].includes(order.status)
   const retryLabels={proposed:'Pendiente de tu decisión',accepted:'Aceptado',declined:'Rechazado',paid:'Pagado',waived:'Sin cargo'}
-  const unpaid = !order?.readOnly && active && order.paymentStatus !== 'paid'
+  const unpaid = !order?.readOnly && active && ['pending', 'failed', 'pending_delivery'].includes(order.paymentStatus)
+  const fromCheckout = state?.orderNumber === order?.orderNumber ? state : null
+  const checkoutMessage = /^https:\/\/wa\.me\/\d{10,15}\?text=/.test(fromCheckout?.whatsappUrl)
+    ? fromCheckout.whatsappUrl : null
 
   return (
     <>
@@ -92,7 +122,7 @@ function TrackOrder() {
           {offline && <p>Sin conexión. Reintentando…</p>}
           <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '10px', marginBottom: '30px' }}>
             <input
-              type="text"
+              type="text" aria-label="Order number"
               value={orderNumber}
               onChange={(e) => setOrderNumber(e.target.value)}
               placeholder="UNI-260323-0001"
@@ -105,26 +135,27 @@ function TrackOrder() {
           </form></>}
 
           {error && (
-            <div style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
+            <div role="alert" style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
               {error}
             </div>
           )}
 
           {order && (
             <div style={{background:'white',padding:16,borderRadius:18,boxShadow:'0 8px 26px #6543210a'}}>
+              {fromCheckout?.warning && <p role="alert">{fromCheckout.warning}</p>}
               <DeliveryProgress order={order} offline={offline}/>
               {order.readOnly && <Link to="/login">Inicia sesión para ver el código y gestionar tu pedido</Link>}
               <div style={{ display:'grid', gap:12, lineHeight:1.55 }}>
-                <strong>Pago · {{paid:'Confirmado',pending_delivery:'Al recoger',pending:'Pendiente',failed:'Fallido',cancelled:'Cancelado'}[order.paymentStatus]}
+                <strong>Pago · {{paid:'Confirmado',pending_delivery:'Al recoger',pending:'Pendiente',failed:'Fallido',cancelled:'Cancelado',refunded:'Reembolsado'}[order.paymentStatus]}
                   {order.total != null && ' · XCG ' + order.total.toFixed(2)}</strong>
                 {unpaid && order.paymentMethod === 'sentoo' &&
-                  <>{state?.paymentError && <p role="alert">{state.paymentError}</p>}
+                  <>{fromCheckout?.paymentError && <p role="alert">{fromCheckout.paymentError}</p>}
                   <button disabled={paying} className="btn-shop" onClick={async () => {
                     setPaying(true)
                     try { await paySentoo(order.id) } catch (err) { setError(err.message); setPaying(false) }
                   }}>Continue with Sentoo</button></>}
                 {unpaid && ['bank_transfer','whatsapp'].includes(order.paymentMethod) &&
-                  <a className="btn-whatsapp" href={whatsapp('Please confirm payment details for ' + order.orderNumber + ', XCG ' + order.total.toFixed(2),chat)} target="_blank" rel="noreferrer">
+                  <a className="btn-whatsapp" href={checkoutMessage || whatsapp('Please confirm payment details for ' + order.orderNumber + ', XCG ' + order.total.toFixed(2),chat)} target="_blank" rel="noreferrer">
                     {order.paymentMethod === 'bank_transfer' ? 'Pedir datos bancarios · usa el número de pedido como referencia' : 'Confirm order via WhatsApp'} ↗
                   </a>}
                 {order.reservedUntil && unpaid && <p>Payment hold until · Reserva hasta {new Date(order.reservedUntil).toLocaleString('en-GB',{timeZone:'America/Curacao'})} (Curaçao)</p>}
@@ -139,13 +170,13 @@ function TrackOrder() {
                     <option value="defective">Defectuoso</option><option value="damaged">Dañado</option>
                     <option value="exchange">Solicitar cambio</option>
                   </select>
-                  <button className="btn-outline" onClick={report}>Reportar un problema</button>
+                  <button disabled={saving} className="btn-outline" onClick={report}>Reportar un problema</button>
                 </>}
                  {order.retryState && <section>
                   <strong>Redelivery · Reentrega · XCG {order.retryFee} · {retryLabels[order.retryState]}</strong>
                   {!order.readOnly && order.retryState==='proposed' && <><p>Separate payment after acceptance. No automatic charge. · Sin cobro automático.</p>
-                    <button className="btn-shop" onClick={()=>consent(true)}>Accept fee · Aceptar cargo</button>
-                    <button className="btn-outline" onClick={()=>consent(false)}>Decline · Rechazar</button></>}
+                    <button disabled={saving} className="btn-shop" onClick={()=>consent(true)}>Accept fee · Aceptar cargo</button>
+                    <button disabled={saving} className="btn-outline" onClick={()=>consent(false)}>Decline · Rechazar</button></>}
                 </section>}
                 {order.status==='processing' && order.stage && <strong>{order.stage==='assigned'?'Assigned to route · En ruta programada':'Prepared · Preparado'}</strong>}
                 <details><summary>Historial del pedido</summary>

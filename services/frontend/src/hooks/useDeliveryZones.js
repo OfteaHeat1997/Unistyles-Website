@@ -1,19 +1,30 @@
 import { useQuery } from '@tanstack/react-query'
 
-const FALLBACK = { freeShippingThreshold: 100, zones: [] }
+const FALLBACK = { freeShippingThreshold: null, zones: [] }
 
 async function fetchZones() {
-  const res = await fetch('/api/delivery/zones')
+  const res = await fetch('/api/delivery/zones', { cache: 'no-store' })
   if (!res.ok) {
     throw new Error(`Delivery zones fetch failed: ${res.status}`)
   }
-  return res.json()
+  const data = await res.json()
+  if (!Array.isArray(data?.zones) || data.zones.some(zone =>
+    !zone?.name || zone.fee == null || !Number.isFinite(Number(zone.fee)) || Number(zone.fee) < 0
+  )) throw new Error('Invalid delivery information')
+  return {
+    ...data,
+    zones: data.zones.map(zone => ({
+      ...zone, fee: Number(zone.fee),
+      neighborhoods: Array.isArray(zone.neighborhoods) ? zone.neighborhoods : []
+    }))
+  }
 }
 
-export function useDeliveryZones() {
-  const { data, isLoading, error } = useQuery({
+export function useDeliveryZones({ verifyOnMount = false } = {}) {
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['delivery', 'zones'],
     queryFn: fetchZones,
+    refetchOnMount: verifyOnMount ? 'always' : true,
     staleTime: 10 * 60 * 1000,
     retry: 1
   })
@@ -56,11 +67,14 @@ export function useDeliveryZones() {
     findZoneByArea,
     calculateFee,
     isLoading,
+    isFetching,
+    available: Boolean(data) && !error,
+    refetch,
     error
   }
 }
 
 export function FreeMinimum() {
   const {freeShippingThreshold}=useDeliveryZones()
-  return freeShippingThreshold
+  return freeShippingThreshold ?? '—'
 }

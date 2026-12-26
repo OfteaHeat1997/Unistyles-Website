@@ -1,8 +1,6 @@
-import { FreeMinimum } from '../hooks/useDeliveryZones'
 import ProductImage from '../components/ProductImage'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Fragment, useState, useMemo } from 'react'
-import { createPortal } from 'react-dom'
 import { useProductsByCategory, useCategory } from '../hooks/useProducts'
 import QuickViewModal from '../components/QuickViewModal'
 import { normalizeBraColor } from '../utils/braFilters'
@@ -16,22 +14,38 @@ const breadcrumbLinks = {
   'Accessories': '/accesorios'
 }
 
-// Color options for filter (with hex values for swatches)
-const colorOptions = [
-  { name: 'Black', hex: '#000000' },
-  { name: 'White', hex: '#FFFFFF' },
-  { name: 'Beige', hex: '#E8D4B8' },
-  { name: 'Pink', hex: '#F5C6D6' },
-  { name: 'Red', hex: '#C41E3A' },
-  { name: 'Blue', hex: '#4A90D9' }
-]
+const values = field => String(field || '').split(/[,;|]/).map(s => s.trim()).filter(Boolean)
+const distinct = (products, field) => [...new Set(products.flatMap(p => values(p[field])))].sort()
 
-// Size options for bras
-const sizeOptions = ['XS', 'S', 'M', 'L', 'XL', 'XXL']
-const cupSizeOptions = ['A', 'B', 'C', 'D', 'DD', 'E']
-
-// Style options for bras
-const styleOptions = ['Push-Up', 'Wireless', 'Sports', 'Strapless', 'Full Coverage', 'Balconette']
+function Newsletter() {
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const subscribe = async event => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const email = new FormData(form).get('email').trim()
+    setBusy(true)
+    setMessage('')
+    try {
+      const res = await fetch('/api/newsletter/subscribe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.message) throw new Error()
+      setMessage(data.message)
+      form.reset()
+    } catch { setMessage('We could not confirm your subscription. Please try again later.') }
+    finally { setBusy(false) }
+  }
+  return <section className="newsletter">
+    <h3>New arrivals and store news</h3>
+    <form className="newsletter-form" onSubmit={subscribe}>
+      <input type="email" name="email" aria-label="Email for store news" autoComplete="email" required placeholder="Your email address" />
+      <button type="submit" disabled={busy}>{busy ? 'Subscribing…' : 'Subscribe'}</button>
+    </form>
+    <p role="status">{message}</p>
+  </section>
+}
 
 // Wishlist persistence via localStorage
 function getStoredWishlist() {
@@ -55,8 +69,8 @@ function CategoryListing({ category }) {
   const isBras = category === 'bras'
   const ExtraFilters = isBras ? 'details' : Fragment
   const [params, setParams] = useSearchParams()
-  const [localFilters, setLocalFilters] = useState({})
-  const filters = useMemo(() => isBras ? readBraFilters(params) : localFilters, [isBras, params, localFilters])
+  const [view, setView] = useState('grid')
+  const filters = useMemo(() => readBraFilters(params), [params])
   const {
     reference = '', group = '', size: braSize = '', color: braColor = '',
     brand: selectedBrands = none, style: selectedStyles = none,
@@ -64,18 +78,13 @@ function CategoryListing({ category }) {
   } = filters
 
   function applyFilters(next) {
-    if (isBras) setParams(writeBraFilters(params, next), { replace: true, preventScrollReset: true })
-    else setLocalFilters(next)
+    setParams(writeBraFilters(params, next), { replace: true, preventScrollReset: true })
   }
   function updateFilters(changes) {
     applyFilters({ ...filters, show: 9, ...changes })
   }
-  const [activeFilter, setActiveFilter] = useState('All')
   const [quickViewProduct, setQuickViewProduct] = useState(null)
   const [wishlist, setWishlist] = useState(getStoredWishlist)
-  const [selectedColors, setSelectedColors] = useState([])
-  const [selectedSizes, setSelectedSizes] = useState([])
-  const [quickAddProduct, setQuickAddProduct] = useState(null)
 
   // Fetch the complete category before applying local filters.
   const categoryQuery = useCategory(category)
@@ -85,20 +94,19 @@ function CategoryListing({ category }) {
 
   // Build data structure similar to old format for compatibility
   const data = useMemo(() => {
-    if (!categoryData) {
-      return { title: 'Products', description: '', breadcrumb: '', products: [], filters: ['All'], filterType: 'category' }
-    }
     return {
-      title: categoryData.name,
-      description: categoryData.description,
-      breadcrumb: categoryData.breadcrumb,
-      filterType: categoryData.filterType,
-      filters: categoryData.filters || ['All'],
+      title: categoryData?.name || ({bras:'Bras', panties:'Panties', shapewear:'Shapewear'})[category],
+      description: categoryData?.description,
+      breadcrumb: categoryData?.breadcrumb,
+      filterType: categoryData?.filterType,
+      filters: categoryData?.filters || ['All'],
       products: productsData?.products || []
     }
   }, [categoryData, productsData])
 
-  // Toggle wishlist (persisted to localStorage)
+  const styleOptions = distinct(data.products, 'style')
+  const colorOptions = distinct(data.products, 'color')
+  const sizeOptions = distinct(data.products, 'size')
   const toggleWishlist = (e, productId) => {
     e.preventDefault()
     e.stopPropagation()
@@ -111,71 +119,22 @@ function CategoryListing({ category }) {
     })
   }
 
-  // Toggle color filter
-  const toggleColor = (colorName) => {
-    setSelectedColors(prev =>
-      prev.includes(colorName)
-        ? prev.filter(c => c !== colorName)
-        : [...prev, colorName]
-    )
-  }
-
-  // Toggle size filter
-  const toggleSize = (size) => {
-    setSelectedSizes(prev =>
-      prev.includes(size)
-        ? prev.filter(s => s !== size)
-        : [...prev, size]
-    )
-  }
-
   function toggleOption(key, value) {
     const selected = filters[key] || []
     updateFilters({ [key]: selected.includes(value) ? selected.filter(v => v !== value) : [...selected, value] })
   }
 
   function clearFilters() {
-    setSelectedColors([])
-    setSelectedSizes([])
-    setActiveFilter('All')
-    applyFilters({ sort: sortBy })
+    applyFilters({})
   }
-
-  // Apply the shared filters first so available sizes and colors reflect brand and price.
   const sortedProducts = useMemo(() => {
     let products = data.products
-
-    // Apply tab filter
-    if (activeFilter !== 'All') {
-      products = products.filter(p => {
-        if (data.filterType === 'size') return p.size?.includes(activeFilter)
-        if (data.filterType === 'style') return p.style === activeFilter
-        if (data.filterType === 'category') return p.category === activeFilter
-        return true
-      })
+    if (!isBras) {
+      const query = reference.trim().toLowerCase()
+      products = products.filter(p => (!query || [p.name,p.ref,p.style].some(v => v?.toLowerCase().includes(query))) &&
+        (!braColor || values(p.color).includes(braColor)) && (!braSize || values(p.size).includes(braSize)))
     }
-
-    // Apply color filter
-    if (selectedColors.length > 0) {
-      products = products.filter(p =>
-        selectedColors.some(c => p.color?.toLowerCase().includes(c.toLowerCase()))
-      )
-    }
-
-    // Apply size filter
-    if (selectedSizes.length > 0) {
-      products = products.filter(p =>
-        selectedSizes.some(s => p.size?.toUpperCase().includes(s.toUpperCase()))
-      )
-    }
-
-    // Apply style filter
-    if (selectedStyles.length > 0) {
-      products = products.filter(p =>
-        selectedStyles.some(s => p.style?.toLowerCase().includes(s.toLowerCase()))
-      )
-    }
-
+    if (selectedStyles.length) products = products.filter(p => selectedStyles.some(style => values(p.style).includes(style)))
     // Apply price range filter
     if (priceMin !== '') {
       const min = parseFloat(priceMin)
@@ -195,17 +154,12 @@ function CategoryListing({ category }) {
       case 'price-high':
         sorted.sort((a, b) => parseFloat(b.price) - parseFloat(a.price))
         break
-      case 'newest':
-        sorted.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
-        break
-      case 'bestselling':
       default:
-        sorted.sort((a, b) => (b.badge === 'Bestseller' ? 1 : 0) - (a.badge === 'Bestseller' ? 1 : 0))
         break
     }
 
     return sorted
-  }, [data.products, data.filterType, activeFilter, sortBy, selectedColors, selectedSizes, selectedStyles, priceMin, priceMax])
+  }, [data.products, isBras, reference, sortBy, braColor, braSize, selectedStyles, priceMin, priceMax])
 
   const byBrand = selectedBrands.length ? sortedProducts.filter(p => selectedBrands.includes(brandOf(p))) : sortedProducts
   const braResults = useMemo(() => isBras
@@ -213,7 +167,7 @@ function CategoryListing({ category }) {
     : null, [isBras, byBrand, filters])
   const filteredProducts = braResults?.products ?? byBrand
   // Counts include the other filters, even for brands that aren't selected.
-  const brandChoices = !isBras ? data.products : selectedBrands.length
+  const brandChoices = !isBras ? sortedProducts : selectedBrands.length
     ? braListing(sortedProducts, filters).products : filteredProducts
 
   // Visible products (for load more)
@@ -221,41 +175,7 @@ function CategoryListing({ category }) {
   const hasMore = visibleCount < filteredProducts.length
 
   const isLoading = categoryQuery.isLoading || productsQuery.isLoading
-  const loadFailed = (categoryQuery.isError && !categoryData) || (productsQuery.isError && !productsData)
-
-  // Generate star rating
-  const renderStars = (rating = 4.5) => {
-    const stars = []
-    const fullStars = Math.floor(rating)
-    const hasHalf = rating % 1 >= 0.5
-
-    for (let i = 0; i < 5; i++) {
-      if (i < fullStars) {
-        stars.push(<i key={i} className="fas fa-star"></i>)
-      } else if (i === fullStars && hasHalf) {
-        stars.push(<i key={i} className="fas fa-star-half-alt"></i>)
-      } else {
-        stars.push(<i key={i} className="far fa-star"></i>)
-      }
-    }
-    return stars
-  }
-
-  // Get mock color variants for product
-  const getProductColors = (product) => {
-    // Return mock colors based on product
-    const colors = [
-      { name: 'Black', hex: '#000000' },
-      { name: 'Beige', hex: '#E8D4B8' }
-    ]
-    if (product.color?.toLowerCase().includes('pink')) {
-      colors.push({ name: 'Pink', hex: '#F5C6D6' })
-    }
-    if (product.color?.toLowerCase().includes('white')) {
-      colors.unshift({ name: 'White', hex: '#FFFFFF' })
-    }
-    return colors.slice(0, 4)
-  }
+  const loadFailed = productsQuery.isError && !productsData
 
   return (
     <>
@@ -274,22 +194,13 @@ function CategoryListing({ category }) {
         </div>
       </nav>
 
-      {/* Bra Fit Quiz Banner */}
-      {!isBras && <div className="fit-quiz-banner">
-        <div className="fit-quiz-content">
-          <div className="fit-quiz-icon">
-            <i className="fas fa-ruler"></i>
-          </div>
-          <div className="fit-quiz-text">
-            <h4>Find Your Perfect Fit</h4>
-            <p>Take our quick quiz to discover your ideal bra size and style</p>
-          </div>
-          <button className="fit-quiz-btn">Take the Quiz</button>
-        </div>
-      </div>}
-
-      {/* Main Content */}
-      <div className={isBras ? 'page-container bra-catalog' : 'page-container'}>
+      <h1 className="collection-heading">{data.title}</h1>
+      {!isBras && <details className="collection-help">
+        <summary>Find your fit</summary>
+        <p>Check the size on a similar garment and compare it with the sizes on the product page.
+          If no size is listed, <Link to="/contact">ask us about the reference</Link> before ordering.</p>
+      </details>}
+      <div className={'page-container garment-catalog ' + (isBras ? 'bra-catalog' : '')}>
         {/* Sidebar Filters */}
         <aside className="sidebar">
           <div className="sidebar-header">
@@ -366,99 +277,24 @@ function CategoryListing({ category }) {
             </details>
             </>
           ) : (
-          <>
-          {/* Category Filter */}
-          <div className="filter-group">
-            <h4>Category</h4>
-            <div className="filter-options">
-              <div className="filter-option">
-                <input type="checkbox" id="cat-current" defaultChecked />
-                <label htmlFor="cat-current">{data.title}</label>
-                <span className="count">({data.products.length})</span>
-              </div>
+            <div className="bra-filters">
+              <label>Product or reference<input type="search" value={reference} onChange={e => updateFilters({ reference: e.target.value })} /></label>
+              {sizeOptions.length > 0 && <label>Size<select value={braSize} onChange={e => updateFilters({ size: e.target.value })}>
+                <option value="">All sizes</option>{sizeOptions.map(v => <option key={v}>{v}</option>)}
+              </select></label>}
+              {colorOptions.length > 0 && <label>Color<select value={braColor} onChange={e => updateFilters({ color: e.target.value })}>
+                <option value="">All colors</option>{colorOptions.map(v => <option key={v}>{v}</option>)}
+              </select></label>}
             </div>
-          </div>
-
-          {/* Size Filter */}
-          <div className="filter-group">
-            <h4>Size</h4>
-            <div className="size-filter-grid">
-              {sizeOptions.map(size => (
-                <button
-                  key={size}
-                  className={`size-filter-btn ${selectedSizes.includes(size) ? 'active' : ''}`}
-                  onClick={() => toggleSize(size)}
-                >
-                  {size}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Cup Size Filter */}
-          <div className="filter-group">
-            <h4>Cup Size</h4>
-            <div className="size-filter-grid">
-              {cupSizeOptions.map(cup => (
-                <button
-                  key={cup}
-                  className={`size-filter-btn ${selectedSizes.includes(cup) ? 'active' : ''}`}
-                  onClick={() => toggleSize(cup)}
-                >
-                  {cup}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          </>
           )}
-
           <ExtraFilters>
-          {isBras && <summary>More filters{selectedBrands.length || selectedStyles.length || priceMin || priceMax ? ' •' : ''}</summary>}
-
-          {/* Style Filter */}
-          {(!isBras || data.products.some(product => product.style)) && (
-          <div className="filter-group">
-            <h4>Style</h4>
-            <div className="filter-options">
-              {styleOptions.filter(style => !isBras || data.products.some(p => p.style?.toLowerCase().includes(style.toLowerCase()))).map(style => (
-                <div className="filter-option" key={style}>
-                  <input
-                    type="checkbox"
-                    id={`style-${style}`}
-                    checked={selectedStyles.includes(style)}
-                    onChange={() => toggleOption('style', style)}
-                  />
-                  <label htmlFor={`style-${style}`}>{style}</label>
-                </div>
-              ))}
-            </div>
-          </div>
-          )}
-
-          {/* Color Filter with Swatches */}
-          {!isBras && (
-          <div className="filter-group">
-            <h4>Color</h4>
-            <div className="color-swatch-filter">
-              {colorOptions.map(color => (
-                <button
-                  key={color.name}
-                  className={`color-swatch-btn ${selectedColors.includes(color.name) ? 'active' : ''}`}
-                  style={{ backgroundColor: color.hex }}
-                  onClick={() => toggleColor(color.name)}
-                  title={color.name}
-                >
-                  {selectedColors.includes(color.name) && (
-                    <i className="fas fa-check"></i>
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-          )}
-
+            {isBras && <summary>More filters{selectedBrands.length || selectedStyles.length || priceMin || priceMax ? ' •' : ''}</summary>}
+            {styleOptions.length > 0 && <div className="filter-group"><h4>Style</h4>
+              {styleOptions.map(style => <label className="filter-option" key={style}>
+                <input type="checkbox" checked={selectedStyles.includes(style)} onChange={() => toggleOption('style', style)} />
+                {style}
+              </label>)}
+            </div>}
           {/* Brand Filter */}
           <div className="filter-group">
             <h4>Brand</h4>
@@ -468,7 +304,7 @@ function CategoryListing({ category }) {
                   <input
                     type="checkbox"
                     id={`brand-${brandName}`}
-                    checked={(!isBras && selectedBrands.length === 0) || selectedBrands.includes(brandName)}
+                    checked={selectedBrands.includes(brandName)}
                     onChange={() => toggleOption('brand', brandName)}
                   />
                   <label htmlFor={`brand-${brandName}`}>{brandName}</label>
@@ -487,7 +323,7 @@ function CategoryListing({ category }) {
                   type="number"
                   value={priceMin}
                   onChange={(e) => updateFilters({ min: e.target.value })}
-                  placeholder="Min"
+                  placeholder="Min" aria-label="Minimum price" step="0.01"
                   min="0"
                   style={{ width: '80px' }}
                 />
@@ -496,7 +332,7 @@ function CategoryListing({ category }) {
                   type="number"
                   value={priceMax}
                   onChange={(e) => updateFilters({ max: e.target.value })}
-                  placeholder="Max"
+                  placeholder="Max" aria-label="Maximum price" step="0.01"
                   min="0"
                   style={{ width: '80px' }}
                 />
@@ -515,73 +351,42 @@ function CategoryListing({ category }) {
           </ExtraFilters>
         </aside>
 
-        {/* Main Content */}
-        <main className="main-content">
-          {/* Results Header */}
+        <section className="main-content" aria-label="Products">
           <div className="results-header">
-            <div className="results-count" aria-live={isBras ? 'polite' : undefined}>
-              {isBras && isLoading ? 'Loading bras…' : isBras && loadFailed ? (
-                <>Unable to load bras. <button className="clear-filters" onClick={() => {
-                  if (categoryQuery.isError) categoryQuery.refetch()
-                  if (productsQuery.isError) productsQuery.refetch()
-                }}>Try again</button></>
+            <div className="results-count" aria-live="polite">
+              {isLoading ? 'Loading products…' : loadFailed ? (
+                <>Unable to load products. <button className="clear-filters" onClick={() => productsQuery.refetch()}>Try again</button></>
               ) : (
-                <><span className="count-number">{filteredProducts.length}</span> {isBras && filteredProducts.length === 1 ? 'product' : 'products'} found</>
+                <><span className="count-number">{filteredProducts.length}</span> {filteredProducts.length === 1 ? 'product' : 'products'} found</>
               )}
+              {priceMin && priceMax && Number(priceMin) > Number(priceMax) && <p role="alert">Minimum price exceeds maximum price.</p>}
             </div>
             <div className="view-sort-controls">
-              {!isBras && <div className="view-toggle">
-                <button className="view-btn active" title="Grid View">
-                  <i className="fas fa-th"></i>
-                </button>
-                <button className="view-btn" title="List View">
-                  <i className="fas fa-list"></i>
-                </button>
-              </div>}
+              <div className="view-toggle">
+                {['grid','list'].map(option => <button key={option} className={'view-btn ' + (view === option ? 'active' : '')}
+                  aria-label={option === 'grid' ? 'Grid View' : 'List View'} aria-pressed={view === option} onClick={() => setView(option)}>
+                  <i className={option === 'grid' ? 'fas fa-th' : 'fas fa-list'} aria-hidden="true" />
+                </button>)}
+              </div>
               <div className="sort-dropdown">
                 <label htmlFor="sort">Sort By:</label>
-                <select id="sort" value={sortBy} onChange={(e) => updateFilters({ sort: e.target.value })}>
-                  <option value="bestselling">Best Selling</option>
+                <select id="sort" value={sortBy} onChange={e => updateFilters({sort:e.target.value})}>
+                  <option value="bestselling">Featured order</option>
                   <option value="price-low">Price: Low to High</option>
                   <option value="price-high">Price: High to Low</option>
-                  <option value="newest">Newest</option>
-                  {!isBras && <option value="rating">Top Rated</option>}
                 </select>
               </div>
             </div>
           </div>
-
-          {/* Filter Tabs */}
-          {!isBras && (
-          <div className="filter-tabs">
-            <div className="size-tabs">
-              {data.filters?.map(filter => (
-                <button
-                  key={filter}
-                  className={`size-tab ${activeFilter === filter ? 'active' : ''}`}
-                  onClick={() => setActiveFilter(filter)}
-                >
-                  {filter}
-                </button>
-              ))}
-            </div>
-          </div>
-          )}
-
-          {isBras && !isLoading && !loadFailed && !filteredProducts.length && (
-            <p className="bra-no-results">
-              No bras match these filters. <button className="clear-filters" onClick={clearFilters}>Clear All</button>
-            </p>
-          )}
-
-          {/* Products Grid */}
-          <div className="products-grid">
+          {!isLoading && !loadFailed && !filteredProducts.length && <p className="bra-no-results">
+            No products match these filters. <button className="clear-filters" onClick={clearFilters}>Clear All</button>
+          </p>}
+          <div className={'products-grid ' + (view === 'list' ? 'garment-list' : '')}>
             {visibleProducts.map((product) => {
               const hasDiscount = product.compareAtPrice && parseFloat(product.compareAtPrice) > parseFloat(product.price)
               const discountPercent = hasDiscount
                 ? Math.round((1 - parseFloat(product.price) / parseFloat(product.compareAtPrice)) * 100)
                 : 0
-              const productColors = isBras ? [] : getProductColors(product)
               const card = isBras ? braCard(product, filters) : null
               const productLink = card?.link ?? `/product/${product.id}`
               const quantity = card?.quantity ?? product.stockQuantity
@@ -589,11 +394,11 @@ function CategoryListing({ category }) {
 
               return (
                 <div className="product-card-wrapper" key={product.id}>
-                  <Link to={productLink} className="product-card">
+                  <article className="product-card">
                     <div className="product-image">
                       {/* A missing color photo must never fall back to another color's cover. */}
-                      <ProductImage product={isBras ? undefined : product} src={card?.preview}
-                        alt={card?.color && !card.preview ? `Photo pending for ${card.color}` : product.name} />
+                      <Link to={productLink}><ProductImage product={isBras ? undefined : product} src={card?.preview}
+                        alt={card?.color && !card.preview ? `Photo pending for ${card.color}` : product.name} /></Link>
 
                       {/* Badges */}
                       <div className="badge-stack">
@@ -607,82 +412,24 @@ function CategoryListing({ category }) {
                           <span className="product-badge sale">-{discountPercent}%</span>
                         )}
                       </div>
-
-                      {/* Wishlist Heart */}
-                      <button
-                        className={`wishlist-btn ${isWishlisted ? 'active' : ''}`}
-                        onClick={(e) => toggleWishlist(e, product.id)}
-                        aria-label="Add to wishlist"
-                      >
-                        <i className={isWishlisted ? 'fas fa-heart' : 'far fa-heart'}></i>
+                      <button className={'wishlist-btn ' + (isWishlisted ? 'active' : '')}
+                        onClick={e => toggleWishlist(e, product.id)} aria-pressed={isWishlisted}
+                        aria-label={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}>
+                        <i className={isWishlisted ? 'fas fa-heart' : 'far fa-heart'} />
                       </button>
-
-                      {/* Quick Actions */}
                       <div className="product-actions-overlay">
-                        {isBras ? (
-                          <>
-                            <span className="quick-view-btn"><i className="fas fa-eye"></i> View details</span>
-                            {!!quantity && <span className="quick-add-btn"><i className="fas fa-plus"></i> Select size</span>}
-                          </>
-                        ) : (
-                        <>
-                        <button
-                          className="quick-view-btn"
-                          onClick={(e) => {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            setQuickViewProduct(product)
-                          }}
-                        >
-                          <i className="fas fa-eye"></i> Quick View
-                        </button>
-                        <button
-                          className="quick-add-btn"
-                          onClick={(e) => {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            setQuickAddProduct(product)
-                          }}
-                        >
-                          <i className="fas fa-plus"></i> Quick Add
-                        </button>
-                        </>
-                        )}
+                        {isBras ? <Link className="quick-view-btn" to={productLink}>View details</Link> :
+                          <button type="button" className="quick-view-btn" onClick={() => setQuickViewProduct(product)}>Quick View</button>}
+                        {product.inStock && (!isBras || quantity > 0) && <Link className="quick-add-btn" to={productLink}>Select size</Link>}
                       </div>
                     </div>
-
-                    <div className="product-info">
-                      {/* Color Swatches */}
-                      {isBras ? (
-                        <>
-                          {card.referenceOnly && <p className="bra-reference-note">Reference photo · Color may vary</p>}
-                          {card.color && <p className="bra-card-color">
-                            {card.color}{card.colorCount > 1 && <span> +{card.colorCount - 1} more</span>}
-                          </p>}
-                          {!!card.sizes.length && <p className="bra-card-sizes">{card.sizes.join(' · ')}</p>}
-                        </>
-                      ) : (
-                      <div className="product-color-swatches">
-                        {productColors.map(color => (
-                          <span
-                            key={color.name}
-                            className="color-dot"
-                            style={{ backgroundColor: color.hex }}
-                            title={color.name}
-                          ></span>
-                        ))}
-                        {productColors.length > 3 && (
-                          <span className="more-colors">+{productColors.length - 3}</span>
-                        )}
-                      </div>
-                      )}
-
-                      {/* Brand */}
-                      {product.brand && (
-                        <p className="product-brand">
-                          {typeof product.brand === 'object' ? product.brand.name : product.brand}
-                        </p>
-                      )}
+                    <Link to={productLink} className="product-info">
+                      {isBras && <>
+                        {card.referenceOnly && <p className="bra-reference-note">Reference photo · Color may vary</p>}
+                        {card.color && <p className="bra-card-color">{card.color}{card.colorCount > 1 && <span> +{card.colorCount - 1} more</span>}</p>}
+                        {!!card.sizes.length && <p className="bra-card-sizes">{card.sizes.join(' · ')}</p>}
+                      </>}
+                      {brandOf(product) && <p className="product-brand">{brandOf(product)}</p>}
 
                       {/* Product Name */}
                       <h3 className="product-name">{product.name}</h3>
@@ -704,8 +451,8 @@ function CategoryListing({ category }) {
                       {quantity > 0 && quantity <= 5 && product.inStock !== false && (
                         <div style={{ fontSize: '12px', color: '#e67e22', marginTop: '4px' }}>Only {quantity} left</div>
                       )}
-                    </div>
-                  </Link>
+                    </Link>
+                  </article>
                 </div>
               )
             })}
@@ -727,125 +474,15 @@ function CategoryListing({ category }) {
           )}
 
           {/* Results Summary */}
-          <div className="results-summary" hidden={isBras && (isLoading || loadFailed)}>
-            Showing {visibleProducts.length} of {filteredProducts.length} {isBras && filteredProducts.length === 1 ? 'product' : 'products'}
+          <div className="results-summary" hidden={isLoading || loadFailed}>
+            Showing {visibleProducts.length} of {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'}
           </div>
-
-          {/* Best Sellers Section */}
-          <div className="best-sellers">
-            <div className="best-sellers-header">
-              <span>Guaranteed Authentic</span>
-              <h2>Premium Colombian Quality</h2>
-              <p>Every bra is crafted with premium materials and designed for the perfect fit. 60-day easy returns.</p>
-            </div>
-            <div className="guarantee-badges">
-              <div className="guarantee-badge">
-                <i className="fas fa-certificate"></i>
-                <span>100% Authentic</span>
-              </div>
-              <div className="guarantee-badge">
-                <i className="fas fa-exchange-alt"></i>
-                <span>Easy Returns</span>
-              </div>
-              <div className="guarantee-badge">
-                <i className="fas fa-heart"></i>
-                <span>Perfect Fit Guarantee</span>
-              </div>
-            </div>
-          </div>
-        </main>
+          <p className="collection-links"><Link to="/shipping">Delivery by area</Link> · <Link to="/terms">Returns and conditions</Link> · <Link to="/contact">Get size advice</Link></p>
+        </section>
       </div>
-
-      {/* Quick Add Modal */}
-      {quickAddProduct && createPortal(
-        <div className="quick-add-modal-overlay" onClick={() => setQuickAddProduct(null)}>
-          <div className="quick-add-modal" onClick={e => e.stopPropagation()}>
-            <button className="modal-close" onClick={() => setQuickAddProduct(null)}>
-              <i className="fas fa-times"></i>
-            </button>
-            <div className="quick-add-content">
-              <ProductImage product={quickAddProduct} alt={quickAddProduct.name} />
-              <div className="quick-add-details">
-                <h3>{quickAddProduct.name}</h3>
-                <p className="quick-add-price">XCG {quickAddProduct.price}</p>
-                <div className="quick-add-sizes">
-                  <label>Select Size:</label>
-                  <div className="size-buttons">
-                    {sizeOptions.map(size => (
-                      <button key={size} className="size-btn">{size}</button>
-                    ))}
-                  </div>
-                </div>
-                <button className="add-to-cart-btn">
-                  <i className="fas fa-shopping-bag"></i> Add to Cart
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Bottom Features */}
-      <div className={isBras ? 'bottom-features bra-bottom-features' : 'bottom-features'}>
-        <div className="bottom-features-content">
-          <div className="bottom-feature">
-            <div className="bottom-feature-icon">
-              <i className="fas fa-truck"></i>
-            </div>
-            <div className="bottom-feature-text">
-              <h4>Free Home Delivery</h4>
-              <p>Orders from XCG <FreeMinimum /></p>
-            </div>
-          </div>
-          <div className="bottom-feature">
-            <div className="bottom-feature-icon">
-              <i className="fas fa-undo"></i>
-            </div>
-            <div className="bottom-feature-text">
-              <h4>60-Day Returns</h4>
-              <p>Easy return policy</p>
-            </div>
-          </div>
-          <div className="bottom-feature">
-            <div className="bottom-feature-icon">
-              <i className="fas fa-shield-alt"></i>
-            </div>
-            <div className="bottom-feature-text">
-              <h4>Secure Checkout</h4>
-              <p>100% protected</p>
-            </div>
-          </div>
-          <div className="bottom-feature">
-            <div className="bottom-feature-icon">
-              <i className="fas fa-headset"></i>
-            </div>
-            <div className="bottom-feature-text">
-              <h4>WhatsApp Support</h4>
-              <p>Personal assistance</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Newsletter */}
-      <section className="newsletter">
-        <h3>Get 10% Off Your First Order</h3>
-        <p>Subscribe for exclusive offers, new arrivals, and styling tips</p>
-        <form className="newsletter-form" onSubmit={(e) => e.preventDefault()}>
-          <input type="email" placeholder="Your email address" />
-          <button type="submit">Subscribe</button>
-        </form>
-      </section>
-
-      {/* Quick View Modal */}
-      <QuickViewModal
-        product={quickViewProduct}
-        isOpen={!!quickViewProduct}
-        onClose={() => setQuickViewProduct(null)}
-      />
+      <Newsletter />
+      <QuickViewModal product={quickViewProduct} isOpen={!!quickViewProduct} onClose={() => setQuickViewProduct(null)} />
     </>
   )
 }
-
 export default Category

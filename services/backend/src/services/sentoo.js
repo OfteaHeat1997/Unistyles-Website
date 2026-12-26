@@ -27,6 +27,14 @@ function isConfigured() {
     return !!(config.secret && config.merchantId);
 }
 
+function isCheckoutReady() {
+    if (!module.exports.isConfigured()) return false;
+    try {
+        const site = new URL(process.env.SITE_URL || process.env.FRONTEND_URL || (process.env.NODE_ENV !== 'production' ? 'http://localhost:5173' : ''));
+        return process.env.NODE_ENV !== 'production' || (!config.sandbox && site.protocol === 'https:');
+    } catch { return false; }
+}
+
 /**
  * Get axios instance for Sentoo API
  */
@@ -160,6 +168,7 @@ async function cancelTransaction(transactionId) {
 
 module.exports = {
     isConfigured,
+    isCheckoutReady,
     createTransaction,
     fetchStatus,
     cancelTransaction,

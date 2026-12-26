@@ -1,7 +1,10 @@
+import { useAccountAvailability } from '../hooks/useAccountAvailability'
 import { useState } from 'react'
+import { accountRequest } from '../utils/api'
 import { Link } from 'react-router-dom'
 
 function ForgotPassword() {
+  const available = useAccountAvailability('recovery')
   const [email, setEmail] = useState('')
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState('')
@@ -9,24 +12,17 @@ function ForgotPassword() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (!available) return
+    if (loading) return
     setError('')
     setLoading(true)
 
     try {
-      const res = await fetch('/api/auth/forgot-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email })
-      })
-
-      const data = await res.json()
-      if (!res.ok) {
-        setError(data.error || 'Something went wrong')
-      } else {
-        setSubmitted(true)
-      }
-    } catch {
-      setError('Network error. Please try again.')
+      const data = await accountRequest('auth/forgot-password', { body: { email: email.trim() } })
+      if (!data.message) throw new Error('Your request could not be confirmed. Please try again.')
+      setSubmitted(true)
+    } catch (err) {
+      setError(err.message)
     } finally {
       setLoading(false)
     }
@@ -38,13 +34,13 @@ function ForgotPassword() {
         <div style={{ maxWidth: '450px', margin: '0 auto', padding: '0 20px' }}>
           <div style={{ background: 'var(--white)', padding: '40px', borderRadius: '10px', boxShadow: '0 4px 20px rgba(0,0,0,0.08)', textAlign: 'center' }}>
             <i className="fas fa-envelope-open-text" style={{ fontSize: '48px', color: 'var(--muted-gold)', marginBottom: '20px' }}></i>
-            <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '15px' }}>
+            <h1 role="status" style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '15px' }}>
               Check Your Email
-            </h2>
+            </h1>
             <p style={{ color: 'var(--dark-warmth)', marginBottom: '25px', lineHeight: '1.6' }}>
-              If an account exists for <strong>{email}</strong>, we've sent password reset instructions.
-              Check your inbox and spam folder.
+              If an account exists for <strong>{email.trim()}</strong>, check your inbox and spam folder for reset instructions.
             </p>
+            <p><button type="button" className="btn-small" onClick={() => setSubmitted(false)}>Try another address</button></p>
             <Link to="/login" className="btn-shop" style={{ display: 'inline-block', padding: '12px 30px' }}>
               Back to Login
             </Link>
@@ -62,20 +58,21 @@ function ForgotPassword() {
             Reset Password
           </h1>
           <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', marginBottom: '30px', fontSize: '14px' }}>
-            Enter your email and we'll send you a link to reset your password
+            Enter your account email to request a password reset link.
           </p>
 
           {error && (
-            <div style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
+            <div role="alert" style={{ background: 'var(--error-bg)', color: 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
               {error}
             </div>
           )}
 
+          {!available && <p role="status" style={{ marginBottom: 16 }}>Password reset emails are temporarily unavailable. Please try again later. <Link to="/contact">Contact us</Link></p>}
           <form onSubmit={handleSubmit}>
             <div style={{ marginBottom: '25px' }}>
-              <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email Address</label>
+              <label htmlFor="reset-email" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email Address</label>
               <input
-                type="email"
+                id="reset-email" type="email" name="email" autoComplete="email" disabled={loading}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required

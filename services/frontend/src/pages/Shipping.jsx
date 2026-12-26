@@ -6,7 +6,8 @@ import { useDeliveryZones } from '../hooks/useDeliveryZones'
 
 function Shipping() {
   const { chat } = useStoreContact()
-  const { policy, zones, freeShippingThreshold, isLoading } = useDeliveryZones()
+  const { policy, zones, error, isLoading, refetch } = useDeliveryZones()
+  const eligible = zones.filter(zone => zone.freeThreshold != null)
 
   return (
     <>
@@ -25,21 +26,21 @@ function Shipping() {
             Shipping & Delivery
           </h1>
           <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', marginBottom: '40px', maxWidth: '600px', margin: '0 auto 40px' }}>
-            Free pickup by appointment · {policy?.address}<br/>
-            Daily cutoff · {policy?.cutoff} Curaçao time. Check available dates and prices at checkout.
+            Free pickup by appointment {policy?.address && <>· {policy.address}</>}<br/>
+            {policy?.cutoff && <>Daily cutoff · {policy.cutoff} Curaçao time. </>}Check available dates and prices at checkout.
           </p>
 
           {/* Free delivery banner */}
-          <div style={{
+          {eligible.length > 0 && !error && <div style={{
             background: 'linear-gradient(135deg, #1A1A1A 0%, #2d2d2d 100%)', color: 'var(--white)',
             padding: '30px', borderRadius: '12px', marginBottom: '40px', textAlign: 'center'
           }}>
             <i className="fas fa-truck" style={{ fontSize: '36px', color: 'var(--muted-gold)', marginBottom: '12px' }}></i>
             <h2 style={{ fontSize: '24px', marginBottom: '5px' }}>
-              Free delivery in eligible zones from <span style={{ color: 'var(--muted-gold)' }}>XCG {zones[0]?.freeThreshold ?? freeShippingThreshold}</span>
+              Free delivery in eligible zones from <span style={{ color: 'var(--muted-gold)' }}>XCG {Math.min(...eligible.map(zone => zone.freeThreshold))}</span>
             </h2>
-            <p style={{ color: 'rgba(255,255,255,0.7)' }}>After discounts, across all zones</p>
-          </div>
+            <p style={{ color: 'rgba(255,255,255,0.7)' }}>After discounts. Check your zone below and confirm your pin at checkout.</p>
+          </div>}
 
           <DeliveryMap />
           {/* Delivery Zones */}
@@ -50,6 +51,8 @@ function Shipping() {
 
           {isLoading ? (
             <p style={{ color: 'var(--dark-warmth)' }}>Loading zones…</p>
+          ) : error || !zones.length ? (
+            <p role="status">Delivery rates are unavailable. <button type="button" className="btn-outline" onClick={() => refetch()}>Retry</button></p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginBottom: '40px' }}>
               {zones.map(zone => (
@@ -68,8 +71,8 @@ function Shipping() {
                       <div>
                         <h3 style={{ fontSize: '16px', margin: 0 }}>{zone.name}</h3>
                         <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', margin: 0 }}>
-                          <i className="fas fa-clock" style={{ marginRight: '4px' }}></i>{zone.slug==='bandabou'?'Fridays 14:00–17:00':'See available dates at checkout'}
-                          {zone.freeThreshold && (
+                          <i className="fas fa-clock" style={{ marginRight: '4px' }}></i>See available dates at checkout
+                          {zone.freeThreshold != null && (
                             <> • Free from XCG {zone.freeThreshold}</>
                           )}
                         </p>
@@ -106,7 +109,7 @@ function Shipping() {
           )}
 
           {/* Zone Legend */}
-          <div style={{
+          {!error && zones.length > 0 && <div style={{
             display: 'flex', justifyContent: 'center', gap: '30px', flexWrap: 'wrap',
             padding: '20px', background: 'var(--cream-bg)', borderRadius: '10px', marginBottom: '40px'
           }}>
@@ -116,7 +119,7 @@ function Shipping() {
                 <span>{zone.name.split('—')[0].trim()}: <strong>{zone.fee === 0 ? 'FREE' : `XCG ${zone.fee}`}</strong></span>
               </div>
             ))}
-          </div>
+          </div>}
 
           {/* How It Works */}
           <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '25px' }}>

@@ -1,16 +1,17 @@
 import { Link } from 'react-router-dom'
+import './StoreInfo.css'
 
-function NotFound() {
+export default function NotFound() {
   return (
-    <section style={{ padding: '100px 0', background: 'var(--cream-bg)', textAlign: 'center', minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div>
-        <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '120px', color: 'var(--muted-gold)', marginBottom: '20px' }}>404</h1>
-        <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '32px', marginBottom: '15px', color: 'var(--dark)' }}>Page Not Found</h2>
-        <p style={{ color: 'var(--charcoal)', marginBottom: '30px' }}>The page you're looking for doesn't exist or has been moved.</p>
+    <section className="store-info store-missing">
+      <span className="error-number">404</span>
+      <h1>Page Not Found</h1>
+      <p>The page may have moved or the link may be incorrect.</p>
+      <nav aria-label="Find a page">
         <Link to="/" className="btn-shop">Back to Home</Link>
-      </div>
+        <Link to="/search">Search products</Link>
+        <Link to="/contact">Ask for help</Link>
+      </nav>
     </section>
   )
 }
-
-export default NotFound

@@ -7,7 +7,11 @@
  */
 const errorHandler = (err, req, res, next) => {
     if (err.code==='P4001') return res.status(409).json({error:'Window unavailable. Refresh and select a different time.'});
-    console.error('Error:', err);
+    if (['42P01', '42703', '42883'].includes(err.code)) {
+        console.error('Store service not configured', req.path.split('/').slice(0, 3).join('/'), err.code);
+        return res.status(503).json({ error: 'This service is temporarily unavailable. Please contact the store.' });
+    }
+    console.error('Request error:', err.code || err.name);
 
     // Validation errors
     if (err.name === 'ValidationError') {

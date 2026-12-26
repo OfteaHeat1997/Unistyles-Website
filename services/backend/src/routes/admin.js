@@ -5,34 +5,29 @@
 const express = require('express');
 const router = express.Router();
 const { asyncHandler } = require('../middleware/errorHandler');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, adminOnly: requireAdmin } = require('../middleware/auth');
 const db = require('../utils/db');
+const { settleDispatch } = require('../services/manualPayment');
 
-// Middleware to check if user is admin
-const requireAdmin = async (req, res, next) => {
-    if (!req.user) {
-        return res.status(401).json({ error: 'Authentication required' });
-    }
-
-    const result = await db.query(
-        'SELECT is_admin FROM users WHERE id = $1',
-        [req.user.id]
-    );
-
-    if (result.rows.length === 0 || !result.rows[0].is_admin) {
-        return res.status(403).json({ error: 'Admin access required' });
-    }
-
-    next();
-};
+// Admin authorization is re-checked against users.is_admin by adminOnly.
+function pagination(query) {
+    const page = Number(query.page ?? 1);
+    const limit = Number(query.limit ?? 20);
+    const offset = (page - 1) * limit;
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(limit) ||
+        limit < 1 || limit > 100 || !Number.isSafeInteger(offset)) return null;
+    return { page, limit, offset };
+}
 
 // ===========================================
 // GET /api/admin/users
 // List all users (admin only)
 // ===========================================
 router.get('/users', authenticate, requireAdmin, asyncHandler(async (req, res) => {
-    const { page = 1, limit = 20, search = '' } = req.query;
-    const offset = (page - 1) * limit;
+    const paging = pagination(req.query);
+    const { search = '' } = req.query;
+    if (!paging || typeof search !== 'string') return res.status(400).json({ error: 'Invalid list options' });
+    const { page, limit, offset } = paging;
 
     let query = `
         SELECT id, email, first_name, last_name, phone, is_admin, created_at, updated_at
@@ -49,7 +44,7 @@ router.get('/users', authenticate, requireAdmin, asyncHandler(async (req, res) =
         countParams.push(`%${search}%`);
     }
 
-    query += ` ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    query += ` ORDER BY created_at DESC, id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     params.push(limit, offset);
 
     const [users, countResult] = await Promise.all([
@@ -102,7 +97,13 @@ router.get('/users/:id', authenticate, requireAdmin, asyncHandler(async (req, re
 // ===========================================
 router.put('/users/:id', authenticate, requireAdmin, asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const { firstName, lastName, phone, isAdmin } = req.body;
+    const { firstName, lastName, phone, isAdmin, role } = req.body;
+    if (role !== undefined || (isAdmin !== undefined && typeof isAdmin !== 'boolean')) {
+        return res.status(400).json({ error: 'Use a boolean isAdmin value for role changes.' });
+    }
+    if (isAdmin !== undefined && String(id).toLowerCase() === String(req.user.id).toLowerCase()) {
+        return res.status(409).json({ error: 'You cannot change your own admin role.' });
+    }
 
     const result = await db.query(
         `UPDATE users
@@ -181,7 +182,7 @@ router.get('/orders', authenticate, staff.access('driver','pack'), asyncHandler(
                o.delivery_date::text, o.delivery_time_slot,
                (SELECT json_agg(json_build_object('id',id,'brand',brand,'ref',product_sku,'verified',verified,'missing',missing,'name', product_name, 'quantity', quantity,
                    'size', size, 'color', color)) FROM order_items WHERE order_id=o.id) AS items,
-               u.email, u.first_name, u.last_name
+               coalesce(u.email,o.guest_email) AS email, u.first_name, u.last_name
         FROM orders o
         LEFT JOIN run_calendar r ON r.id=o.run_id
         LEFT JOIN delivery_zones z ON z.id=o.delivery_zone_id
@@ -243,7 +244,7 @@ router.put('/orders/:id', authenticate, staff.access('pack','driver'), asyncHand
     if (!paid && (status === 'delivered' || (old.payment_method !== 'cod' && status !== 'pending' && status !== 'awaiting_payment')))
         return res.status(409).json({ error: 'Verify payment before proceeding.' });
 
-    const result = await db.query(`
+    const transition = connection => connection.query(`
         WITH changed AS (
             UPDATE orders SET status=$2, run_id=$3, exception=$4,
                 packing_stage=CASE WHEN $5 OR (run_id IS DISTINCT FROM $3 AND packing_stage='assigned') THEN 'prepared'
@@ -258,13 +259,20 @@ router.put('/orders/:id', authenticate, staff.access('pack','driver'), asyncHand
             WHERE id=$1 AND status=$8 AND payment_status=$9 AND run_id IS NOT DISTINCT FROM $10
               AND packing_stage IS NOT DISTINCT FROM $14 AND retry_state IS NOT DISTINCT FROM $15 AND dispatch_decision=$16 AND payment_method=$18 AND ($17::uuid IS NULL OR EXISTS (SELECT FROM delivery_runs WHERE id=orders.run_id AND driver_id=$17))
             RETURNING *
-        ), settled AS (
-            UPDATE payments SET status='paid' WHERE order_id IN (SELECT id FROM changed) AND $7
         )
         SELECT *, delivery_date::text AS delivery_date FROM changed`,
         [id,status,failure ? null : runId ?? old.run_id, failure ? failed : scheduling ? null : old.exception,
          failure,status==='delivered' ? recipient?.trim() : null,received===true,oldStatus,old.payment_status,old.run_id,
          stage,retryFee,settleRetry,old.packing_stage,old.retry_state,old.dispatch_decision,req.staff==='driver'?req.user.id:null,old.payment_method]);
+    let result;
+    try {
+        result = received === true
+            ? await settleDispatch(db, { id, adminId: req.user.id, body: req.body }, transition)
+            : await transition(db);
+    } catch (error) {
+        if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+        throw error;
+    }
     const updatedOrder=result.rows[0];
     if (!updatedOrder) return res.status(409).json({ error: 'Order changed. Refresh and retry.' });
 
@@ -312,7 +320,7 @@ router.get('/calendar', authenticate, requireAdmin, asyncHandler(async (req,res)
     const values=Object.fromEntries(settings.map(s=>[s.key,s.value]));
     const holidays=(await db.query('SELECT day::text FROM service_holidays ORDER BY day')).rows.map(h=>h.day);
     const weekly=(await db.query('SELECT * FROM weekly_routes ORDER BY weekday,window_label')).rows;
-    res.json({sentoo:require('../services/sentoo').isConfigured(),sandbox:process.env.SENTOO_SANDBOX!=='false',tracking:{seconds:20,retry:0,auto:false,...values.tracking,messages:{...require('../services/trackingNotice').defaults,...values.tracking?.messages}},
+    res.json({sentoo:require('../services/sentoo').isCheckoutReady(),sandbox:process.env.SENTOO_SANDBOX!=='false',tracking:{seconds:20,retry:0,auto:false,...values.tracking,messages:{...require('../services/trackingNotice').defaults,...values.tracking?.messages}},
         live:require('../services/tracking').enabled(),automatic:process.env.DELIVERY_MESSAGES==='true',messaging:require('../services/whatsapp').isConfigured(),runs:await runs(true),zones:zones.rows,weekly,holidays,
         policy:{...values.dispatch_policy,threshold:values.free_delivery_threshold}});
 

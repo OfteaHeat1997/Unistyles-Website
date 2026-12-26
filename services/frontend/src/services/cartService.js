@@ -1,3 +1,4 @@
+import { getToken } from '../utils/session.js'
 /**
  * Cart API Service for Unistyles Curacao
  *
@@ -10,9 +11,8 @@ const API_URL = '/api'
 // Get or create cart ID for guest users
 function getCartId() {
   let cartId = localStorage.getItem('cart_id')
-  if (!cartId) {
-    cartId = crypto.randomUUID ? crypto.randomUUID() :
-      'cart_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9)
+  if (!cartId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(cartId)) {
+    cartId = crypto.randomUUID()
     localStorage.setItem('cart_id', cartId)
   }
   return cartId
@@ -24,7 +24,7 @@ function getHeaders() {
     'Content-Type': 'application/json'
   }
 
-  const token = localStorage.getItem('token')
+  const token = getToken()
   if (token) {
     headers['Authorization'] = `Bearer ${token}`
   } else {
@@ -47,29 +47,24 @@ async function parseJsonResponse(response) {
  * Fetch cart items from the backend
  */
 export async function fetchCart() {
-  try {
-    const response = await fetch(`${API_URL}/cart`, {
-      method: 'GET',
-      headers: getHeaders()
-    })
+  const response = await fetch(`${API_URL}/cart`, {
+    method: 'GET',
+    headers: getHeaders()
+  })
 
-    if (!response.ok) {
-      throw new Error(`Failed to fetch cart: ${response.status}`)
-    }
-
-    const data = await parseJsonResponse(response)
-
-    // Store cart ID from response if provided (for new guests)
-    const newCartId = response.headers.get('X-Cart-Id')
-    if (newCartId) {
-      localStorage.setItem('cart_id', newCartId)
-    }
-
-    return data
-  } catch (error) {
-    console.warn('Cart fetch failed, using empty cart:', error.message)
-    return { items: [], itemCount: 0, subtotal: 0 }
+  if (!response.ok) {
+    throw new Error(`Failed to fetch cart: ${response.status}`)
   }
+
+  const data = await parseJsonResponse(response)
+
+  // Store cart ID from response if provided (for new guests)
+  const newCartId = response.headers.get('X-Cart-Id')
+  if (newCartId) {
+    localStorage.setItem('cart_id', newCartId)
+  }
+
+  return data
 }
 
 /**
@@ -89,7 +84,7 @@ export async function addToCart(productId, quantity = 1, size = null, color = nu
 
   if (!response.ok) {
     const error = await parseJsonResponse(response).catch(() => ({}))
-    throw new Error(error.error || `Failed to add to cart: ${response.status}`)
+    throw Object.assign(new Error(error.error || `Failed to add to cart: ${response.status}`), { cartMessage: response.status === 409 || response.status === 400 ? error.error : undefined })
   }
 
   const data = await parseJsonResponse(response)
@@ -120,7 +115,7 @@ export async function updateCartItem(productId, quantity, size = null, color = n
 
   if (!response.ok) {
     const error = await parseJsonResponse(response).catch(() => ({}))
-    throw new Error(error.error || `Failed to update cart: ${response.status}`)
+    throw Object.assign(new Error(error.error || `Failed to update cart: ${response.status}`), { cartMessage: response.status === 409 || response.status === 400 ? error.error : undefined })
   }
 
   return parseJsonResponse(response)
@@ -143,7 +138,7 @@ export async function removeFromCart(productId, size = null, color = null) {
 
   if (!response.ok) {
     const error = await parseJsonResponse(response).catch(() => ({}))
-    throw new Error(error.error || `Failed to remove from cart: ${response.status}`)
+    throw Object.assign(new Error(error.error || `Failed to remove from cart: ${response.status}`), { cartMessage: response.status === 409 || response.status === 400 ? error.error : undefined })
   }
 
   return parseJsonResponse(response)
@@ -153,21 +148,16 @@ export async function removeFromCart(productId, size = null, color = null) {
  * Clear the entire cart
  */
 export async function clearCart() {
-  try {
-    const response = await fetch(`${API_URL}/cart/clear`, {
-      method: 'DELETE',
-      headers: getHeaders()
-    })
+  const response = await fetch(`${API_URL}/cart/clear`, {
+    method: 'DELETE',
+    headers: getHeaders()
+  })
 
-    if (!response.ok) {
-      throw new Error(`Failed to clear cart: ${response.status}`)
-    }
-
-    return parseJsonResponse(response)
-  } catch (error) {
-    console.warn('Cart clear failed:', error.message)
-    return { items: [], itemCount: 0, subtotal: 0 }
+  if (!response.ok) {
+    throw new Error(`Failed to clear cart: ${response.status}`)
   }
+
+  return parseJsonResponse(response)
 }
 
 /**
@@ -175,37 +165,27 @@ export async function clearCart() {
  */
 export async function mergeCart() {
   const guestCartId = localStorage.getItem('cart_id')
-  const token = localStorage.getItem('token')
+  const token = getToken()
 
   if (!guestCartId || !token) {
     return null
   }
 
-  try {
-    const response = await fetch(`${API_URL}/cart/merge`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        guestCartId
-      })
+  const response = await fetch(`${API_URL}/cart/merge`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`
+    },
+    body: JSON.stringify({
+      guestCartId
     })
+  })
 
-    if (!response.ok) {
-      console.warn('Failed to merge cart:', response.status)
-      return null
-    }
-
-    // Clear guest cart ID after successful merge
-    localStorage.removeItem('cart_id')
-
-    return parseJsonResponse(response)
-  } catch (error) {
-    console.warn('Cart merge failed:', error.message)
-    return null
-  }
+  if (!response.ok) throw new Error('Could not merge the guest cart. Please try again.')
+  const data = await parseJsonResponse(response)
+  localStorage.removeItem('cart_id')
+  return data
 }
 
 /**

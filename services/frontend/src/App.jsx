@@ -1,9 +1,11 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState, useEffect } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
 import ErrorBoundary from './components/ErrorBoundary'
 import Home from './pages/Home'
+import './storefront.css'
+const AccountLink = lazy(() => import('./pages/AccountLink'))
 
 // Code-split: lazy-load pages that aren't needed on initial render
 const Category = lazy(() => import('./pages/Category'))
@@ -48,9 +50,39 @@ function FragranceRedirect() {
   return <Navigate to={{ pathname: '/perfume', search, hash }} replace />
 }
 
+function StoreMessages() {
+  const { pathname } = useLocation()
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    const title = () => {
+      const heading = document.querySelector('main h1, .collection-heading, h1')?.textContent?.trim()
+      const route = pathname.split('/').filter(Boolean).join(' · ').replace(/-/g, ' ')
+      const label = pathname === '/' ? 'Colombian Beauty in Curaçao' : heading || route
+      document.title = label.charAt(0).toUpperCase() + label.slice(1) + ' | UniStyles Curaçao'
+    }
+    title()
+    const observer = new MutationObserver(title)
+    observer.observe(document.getElementById('root'), { childList: true, subtree: true, characterData: true })
+    return () => observer.disconnect()
+  }, [pathname])
+  useEffect(() => {
+    const onError = e => setMessage(e.detail)
+    window.addEventListener('cart-error', onError)
+    return () => window.removeEventListener('cart-error', onError)
+  }, [])
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(''), 9000)
+    return () => clearTimeout(timer)
+  }, [message])
+  return message ? <div className="cart-feedback" role="alert">{message}
+    <button aria-label="Dismiss notification" onClick={() => setMessage('')}>×</button></div> : null
+}
+
 function App() {
   return (
     <ErrorBoundary>
+    <StoreMessages />
     <Suspense fallback={<PageLoader />}>
       <Routes>
         {/* Main site with header/footer */}
@@ -74,6 +106,8 @@ function App() {
           <Route path="search" element={<Search />} />
           <Route path="login" element={<Login />} />
           <Route path="forgot-password" element={<ForgotPassword />} />
+          <Route path="reset-password" element={<AccountLink key="reset" reset />} />
+          <Route path="verify-email" element={<AccountLink key="verify" />} />
           <Route path="register" element={<Register />} />
           <Route path="profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
           <Route path="terms" element={<Terms />} />

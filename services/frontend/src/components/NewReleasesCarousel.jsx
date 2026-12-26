@@ -1,59 +1,37 @@
 import { useState, useEffect } from 'react'
+import { useReducedMotion } from 'framer-motion'
 import { Link } from 'react-router-dom'
 import ProductImage from './ProductImage'
 
-function NewReleasesCarousel({ products }) {
+function NewReleasesCarousel({ products, title }) {
+  const reducedMotion = useReducedMotion()
   const [currentIndex, setCurrentIndex] = useState(0)
-  const [isAnimating, setIsAnimating] = useState(false)
+  const [paused, setPaused] = useState(() => !!reducedMotion)
+  const [hovering, setHovering] = useState(false)
+  const totalItems = products?.length || 0
 
-  // Use passed products or empty array
-  const items = products && products.length > 0 ? products : []
-  const totalItems = items.length
-
-  // Auto-play effect - must be before any early returns
   useEffect(() => {
-    if (totalItems === 0) return // Skip if no items
+    if (reducedMotion) setPaused(true)
+  }, [reducedMotion])
 
-    const interval = setInterval(() => {
-      setIsAnimating(true)
-      setCurrentIndex((prev) => (prev + 1) % totalItems)
-      setTimeout(() => setIsAnimating(false), 500)
-    }, 5000)
+  useEffect(() => {
+    if (totalItems < 2 || paused || hovering) return
+    const timeout = setTimeout(() => setCurrentIndex(i => (i + 1) % totalItems), 5000)
+    return () => clearTimeout(timeout)
+  }, [currentIndex, totalItems, paused, hovering])
 
-    return () => clearInterval(interval)
-  }, [totalItems])
+  if (!totalItems) return null
 
-  // Don't render carousel if no products
-  if (totalItems === 0) {
-    return null
+  function move(direction) {
+    setPaused(true)
+    setCurrentIndex(previous => (previous + direction + totalItems) % totalItems)
   }
 
-  const goToNext = () => {
-    if (isAnimating) return
-    setIsAnimating(true)
-    setCurrentIndex((prev) => (prev + 1) % totalItems)
-    setTimeout(() => setIsAnimating(false), 500)
-  }
-
-  const goToPrev = () => {
-    if (isAnimating) return
-    setIsAnimating(true)
-    setCurrentIndex((prev) => (prev - 1 + totalItems) % totalItems)
-    setTimeout(() => setIsAnimating(false), 500)
-  }
-
-  // Get visible items (5 cards: 2 left, center, 2 right)
-  const getVisibleItems = () => {
-    const visibleItems = []
-    for (let i = -2; i <= 2; i++) {
-      const index = (currentIndex + i + totalItems) % totalItems
-      visibleItems.push({
-        ...items[index],
-        position: i
-      })
-    }
-    return visibleItems
-  }
+  const count = Math.min(5, totalItems)
+  const visible = Array.from({ length: count }, (_, i) => {
+    const position = i - Math.floor((count - 1) / 2)
+    return { ...products[(currentIndex + position + totalItems) % totalItems], position }
+  })
 
   const getCardStyles = (position) => {
     const configs = {
@@ -105,7 +83,11 @@ function NewReleasesCarousel({ products }) {
   }
 
   return (
-    <section style={{background: 'var(--off-white)', padding: '80px 0', overflow: 'hidden'}}>
+    <section className="release-carousel" aria-label={title} aria-roledescription="carousel"
+      onFocus={event => { if (event.target.matches(':focus-visible')) setPaused(true) }}
+      onPointerEnter={event => { if (event.pointerType === 'mouse') setHovering(true) }}
+      onPointerLeave={() => setHovering(false)}
+      style={{background: 'var(--off-white)', padding: '60px 0', overflow: 'hidden'}}>
       {/* Header */}
       <div style={{textAlign: 'center', marginBottom: '50px'}}>
         <h2 style={{
@@ -117,21 +99,27 @@ function NewReleasesCarousel({ products }) {
           color: 'var(--charcoal)',
           margin: 0
         }}>
-          NEW RELEASES
+          {title}
         </h2>
+        {totalItems > 1 && <button type="button" className="release-toggle"
+          onClick={() => {setPaused(!paused); setHovering(false)}}>
+          {paused ? 'Play' : 'Pause'} carousel
+        </button>}
       </div>
 
       {/* Carousel Container */}
       <div style={{position: 'relative', height: '520px', maxWidth: '1400px', margin: '0 auto'}}>
         {/* Cards */}
-        {getVisibleItems().map((item, idx) => {
+        {visible.map((item) => {
           const styles = getCardStyles(item.position)
           const isCenter = item.position === 0
 
           return (
             <Link
               to={item.link}
-              key={`${item.id}-${idx}`}
+              key={item.id}
+              className={'release-card' + (isCenter ? ' current' : '')}
+              aria-label={item.name}
               style={{
                 position: 'absolute',
                 top: '50%',
@@ -172,7 +160,7 @@ function NewReleasesCarousel({ products }) {
                 zIndex: 2
               }}>
                 {/* Category Badge */}
-                <span style={{
+                {item.category && <span style={{
                   background: 'rgba(0,0,0,0.6)',
                   color: 'white',
                   padding: '6px 12px',
@@ -184,7 +172,7 @@ function NewReleasesCarousel({ products }) {
                   textTransform: 'uppercase'
                 }}>
                   {item.category}
-                </span>
+                </span>}
 
                 {/* NEW Badge */}
                 {item.badge && (
@@ -242,7 +230,8 @@ function NewReleasesCarousel({ products }) {
                 }}>
                   {item.subtitle}
                 </p>
-                <button style={{
+                <span style={{
+                  display: 'inline-block',
                   background: 'var(--gold)',
                   color: 'white',
                   border: 'none',
@@ -257,15 +246,16 @@ function NewReleasesCarousel({ products }) {
                   transition: 'background 0.3s'
                 }}>
                   Shop Now
-                </button>
+                </span>
               </div>
             </Link>
           )
         })}
 
-        {/* Navigation Arrows */}
+        {totalItems > 1 && <>
         <button
-          onClick={goToPrev}
+          className="release-arrow"
+          onClick={() => move(-1)}
           style={{
             position: 'absolute',
             left: '20px',
@@ -284,7 +274,7 @@ function NewReleasesCarousel({ products }) {
             justifyContent: 'center',
             transition: 'all 0.3s'
           }}
-          aria-label="Previous"
+          aria-label="Previous product"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--charcoal)" strokeWidth="2">
             <path d="M15 19l-7-7 7-7" />
@@ -292,7 +282,8 @@ function NewReleasesCarousel({ products }) {
         </button>
 
         <button
-          onClick={goToNext}
+          className="release-arrow"
+          onClick={() => move(1)}
           style={{
             position: 'absolute',
             right: '20px',
@@ -311,12 +302,13 @@ function NewReleasesCarousel({ products }) {
             justifyContent: 'center',
             transition: 'all 0.3s'
           }}
-          aria-label="Next"
+          aria-label="Next product"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--charcoal)" strokeWidth="2">
             <path d="M9 5l7 7-7 7" />
           </svg>
         </button>
+        </>}
       </div>
     </section>
   )
