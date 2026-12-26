@@ -108,7 +108,7 @@ function Login() {
             <div style={{ marginBottom: '20px' }}>
               <label htmlFor="login-email" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email</label>
               <input
-                id="login-email" type="email" disabled={busy || canRetrySession}
+                id="login-email" type="email" disabled={!available || busy || canRetrySession}
                 name="email" aria-label="Email" autoComplete="email"
                 value={formData.email}
                 onChange={handleChange}
@@ -121,7 +121,7 @@ function Login() {
             <div style={{ marginBottom: '20px' }}>
               <label htmlFor="login-password" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Password</label>
               <input
-                id="login-password" type="password" disabled={busy || canRetrySession}
+                id="login-password" type="password" disabled={!available || busy || canRetrySession}
                 name="password" aria-label="Password" autoComplete="current-password"
                 value={formData.password}
                 onChange={handleChange}
@@ -133,7 +133,7 @@ function Login() {
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-                <input type="checkbox" disabled={busy || canRetrySession} checked={remember} onChange={e => setRemember(e.target.checked)} />
+                <input type="checkbox" disabled={!available || busy || canRetrySession} checked={remember} onChange={e => setRemember(e.target.checked)} />
                 Remember me
               </label>
               <Link to="/forgot-password" style={{ fontSize: '13px', color: 'var(--muted-gold)' }}>Forgot password?</Link>
@@ -142,7 +142,7 @@ function Login() {
             <button
               type="submit"
               className="btn-shop"
-              disabled={busy || canRetrySession}
+              disabled={!available || busy || canRetrySession}
               style={{ width: '100%', padding: '15px', opacity: busy || canRetrySession ? 0.7 : 1 }}
             >
               {loading ? 'Signing in...' : 'Sign In'}

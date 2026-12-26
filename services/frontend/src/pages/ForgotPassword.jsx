@@ -72,7 +72,7 @@ function ForgotPassword() {
             <div style={{ marginBottom: '25px' }}>
               <label htmlFor="reset-email" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email Address</label>
               <input
-                id="reset-email" type="email" name="email" autoComplete="email" disabled={loading}
+                id="reset-email" type="email" name="email" autoComplete="email" disabled={!available || loading}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -84,7 +84,7 @@ function ForgotPassword() {
             <button
               type="submit"
               className="btn-shop"
-              disabled={loading}
+              disabled={!available || loading}
               style={{ width: '100%', padding: '15px', opacity: loading ? 0.7 : 1 }}
             >
               {loading ? 'Sending...' : 'Send Reset Link'}

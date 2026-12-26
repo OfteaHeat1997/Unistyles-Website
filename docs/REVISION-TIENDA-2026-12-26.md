@@ -1,6 +1,6 @@
 # UniStyles Curaçao · Revisión de la tienda antes de publicar
 
-**26 de diciembre de 2026 · Rama dev · Pruebas locales.** Esta revisión separa los cambios de la tienda del trabajo de administración de Directus. La publicación del conjunto completo queda pendiente. Los enlaces de productos de este documento abren la tienda pública.
+**26 de diciembre de 2026 · Primera revisión local de dev.** Este informe documenta las pruebas previas a la integración. Consulta el [estado de la integración](ESTADO-PRODUCCION-2026-12-26.md) para los cambios posteriores de cuentas, pagos y entregas. Los enlaces de productos abren la tienda pública.
 
 ## Resultado de las pruebas
 

@@ -108,7 +108,7 @@ function Register() {
                 <label htmlFor="register-firstName" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>First Name *</label>
                 <input
                   type="text"
-                  id="register-firstName" name="firstName" autoComplete="given-name" disabled={loading || checking}
+                  id="register-firstName" name="firstName" autoComplete="given-name" disabled={!available || loading || checking}
                   value={formData.firstName}
                   onChange={handleChange}
                   required
@@ -119,7 +119,7 @@ function Register() {
                 <label htmlFor="register-lastName" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Last Name *</label>
                 <input
                   type="text"
-                  id="register-lastName" name="lastName" autoComplete="family-name" disabled={loading || checking}
+                  id="register-lastName" name="lastName" autoComplete="family-name" disabled={!available || loading || checking}
                   value={formData.lastName}
                   onChange={handleChange}
                   required
@@ -132,7 +132,7 @@ function Register() {
               <label htmlFor="register-email" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Email *</label>
               <input
                 type="email"
-                id="register-email" name="email" autoComplete="email" disabled={loading || checking}
+                id="register-email" name="email" autoComplete="email" disabled={!available || loading || checking}
                 value={formData.email}
                 onChange={handleChange}
                 required
@@ -145,7 +145,7 @@ function Register() {
               <label htmlFor="register-phone" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Phone (WhatsApp)</label>
               <input
                 type="tel"
-                id="register-phone" name="phone" autoComplete="tel" disabled={loading || checking}
+                id="register-phone" name="phone" autoComplete="tel" disabled={!available || loading || checking}
                 value={formData.phone}
                 onChange={handleChange}
                 style={{ width: '100%', padding: '14px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px' }}
@@ -157,7 +157,7 @@ function Register() {
               <label htmlFor="register-password" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Password *</label>
               <input
                 type="password"
-                id="register-password" name="password" autoComplete="new-password" disabled={loading || checking} minLength={8}
+                id="register-password" name="password" autoComplete="new-password" disabled={!available || loading || checking} minLength={8}
                 value={formData.password}
                 onChange={handleChange}
                 required
@@ -171,7 +171,7 @@ function Register() {
               <label htmlFor="register-confirmPassword" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Confirm Password *</label>
               <input
                 type="password"
-                id="register-confirmPassword" name="confirmPassword" autoComplete="new-password" disabled={loading || checking} minLength={8}
+                id="register-confirmPassword" name="confirmPassword" autoComplete="new-password" disabled={!available || loading || checking} minLength={8}
                 value={formData.confirmPassword}
                 onChange={handleChange}
                 required
@@ -187,7 +187,7 @@ function Register() {
             <button
               type="submit"
               className="btn-shop"
-              disabled={loading || checking}
+              disabled={!available || loading || checking}
               style={{ width: '100%', padding: '15px', opacity: loading ? 0.7 : 1 }}
             >
               {loading ? 'Creating account...' : 'Create Account'}
