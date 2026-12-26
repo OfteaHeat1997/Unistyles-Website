@@ -46,5 +46,6 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD wget --no-verbose --tries=1 --spider http://localhost:3000/health || exit 1
 
-# Start the app
-CMD ["sh", "-c", "node src/migrateDelivery.js && exec node src/index.js"]
+# A storefront restart must not apply new business rules or change a shared database.
+# Use the existing migration command separately during a coordinated schema release.
+CMD ["node", "src/index.js"]
