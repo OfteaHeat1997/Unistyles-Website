@@ -3,8 +3,9 @@ import { recoveredImages } from '../data/recoveredImages'
 
 export default function ProductImage({ product, src, ...props }) {
   const placeholder = '/images/placeholder.jpg'
+  const recovered = recoveredImages[product.slug]
   const candidates = [...new Set([src, product.image, product.legacyImage,
-    recoveredImages[product.slug]].filter(url => url && url !== placeholder)), placeholder]
+    recovered && recovered + '?v=92fc678'].filter(url => url && url !== placeholder)), placeholder]
   return <ImageSequence key={JSON.stringify(candidates)} candidates={candidates} {...props} />
 }
 
