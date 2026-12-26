@@ -6,6 +6,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import Home from './pages/Home'
 
 // Code-split: lazy-load pages that aren't needed on initial render
+const Bras = lazy(() => import('./pages/Bras'))
 const Category = lazy(() => import('./pages/Category'))
 const Perfume = lazy(() => import('./pages/Perfume'))
 const PersonalCare = lazy(() => import('./pages/PersonalCare'))
@@ -50,7 +51,7 @@ function App() {
         {/* Main site with header/footer */}
         <Route path="/" element={<Layout />}>
           <Route index element={<Home />} />
-          <Route path="bras" element={<Category category="bras" />} />
+          <Route path="bras" element={<Bras />} />
           <Route path="panties" element={<Category category="panties" />} />
           <Route path="shapewear" element={<Category category="shapewear" />} />
           <Route path="perfume" element={<Perfume />} />

@@ -1,0 +1,126 @@
+/* /bras — size first, styles with photo below. Everything is scoped to .bras-*
+   and .bra-card so no other page changes. */
+.bras-page { max-width: 1280px; margin: 0 auto; padding: 16px 40px 80px; color: var(--text); }
+.bras-page h1 { font-family: 'Playfair Display', serif; font-size: 36px; font-weight: 500; margin: 12px 0 20px; }
+.bras-page :is(h2, h3) { font-family: 'Inter', sans-serif; letter-spacing: normal; }
+.bras-page h2 { font-size: 16px; font-weight: 600; }
+/* The page fade-in leaves a transform on <main>, which would break position: fixed */
+main:has(> .bras-page) { animation: none; transform: none; }
+.bras-page button { font-family: inherit; cursor: pointer; }
+.bras-page button:disabled { cursor: not-allowed; }
+.bras-page :is(button, a, select):focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+.bras-breadcrumb { font-size: 13px; color: var(--text-muted); }
+.bras-breadcrumb a { color: inherit; }
+.bras-link { background: none; border: 0; padding: 10px 0; font-size: 14px; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+.bras-btn { min-height: 44px; padding: 0 20px; background: var(--white); border: 1px solid var(--text); border-radius: 4px; font-size: 14px; font-weight: 600; color: var(--text); }
+.bras-btn:disabled { border-color: var(--border); color: var(--text-muted); }
+.bras-btn-dark { background: var(--text); color: var(--white); }
+
+/* Size block */
+.bras-sizes { background: var(--bg-section); border-radius: 8px; padding: 12px 24px 24px; }
+.bras-sizes-head { display: flex; justify-content: space-between; align-items: center; }
+.bras-sizes-head > div { display: flex; gap: 20px; }
+.bras-size-groups { display: flex; flex-wrap: wrap; gap: 16px 48px; }
+.bras-label { font-size: 13px; font-weight: 500; color: var(--text-muted); margin-bottom: 8px; }
+.bras-size-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.bras-size { min-width: 56px; min-height: 44px; padding: 0 14px; background: var(--white); border: 1px solid var(--border); border-radius: 4px; font-size: 14px; font-weight: 500; color: var(--text); }
+.bras-size:hover:not(:disabled) { border-color: var(--text); }
+.bras-size[aria-pressed='true'] { background: var(--text); border-color: var(--text); color: var(--white); }
+.bras-size:disabled { background: transparent; color: var(--text-muted); text-decoration: line-through; }
+
+/* Styles */
+.bras-style-title { margin: 28px 0 12px; }
+.bras-styles { display: flex; align-items: flex-start; gap: 24px; overflow-x: auto; padding: 4px 4px 8px; }
+.bras-style { flex: 0 0 104px; background: none; border: 0; font-size: 14px; color: var(--text); text-align: center; }
+.bras-style-photo { display: block; width: 104px; height: 104px; margin-bottom: 8px; border-radius: 50%; overflow: hidden; background: var(--bg-section); border: 1px solid var(--border); }
+.bras-style-photo img { width: 100%; height: 100%; object-fit: cover; object-position: center 70%; }
+.bras-style[aria-pressed='true'] { font-weight: 700; }
+.bras-style[aria-pressed='true'] .bras-style-photo { box-shadow: 0 0 0 2px var(--white), 0 0 0 4px var(--text); }
+.bras-style:disabled { color: var(--text-muted); }
+.bras-style:disabled .bras-style-photo { opacity: .4; }
+
+/* Toolbar */
+.bras-toolbar { position: sticky; top: 80px; z-index: 20; display: flex; align-items: center; gap: 20px; margin-top: 20px; padding: 10px 0; background: var(--bg-page); border-bottom: 1px solid var(--border); scroll-margin-top: 80px; }
+.bras-toolbar p { font-size: 14px; }
+.bras-toolbar :is(p, label span) { white-space: nowrap; }
+.bras-toolbar label { display: flex; align-items: center; gap: 10px; margin-left: auto; font-size: 14px; }
+.bras-toolbar select { min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--white); color: var(--text); font: inherit; }
+
+.bras-applied { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.bras-applied button:not(.bras-link) { min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 4px; background: var(--white); font-size: 14px; color: var(--text); }
+
+/* Grid */
+.bras-grid { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px 20px; margin-top: 20px; padding: 0; }
+.bra-card { position: relative; }
+.bra-card-link { display: block; color: inherit; text-decoration: none; }
+.bra-card-photo { position: relative; aspect-ratio: 4 / 5; border-radius: 6px; overflow: hidden; background: var(--bg-section); }
+.bra-card-photo img { width: 100%; height: 100%; object-fit: cover; }
+.bra-card-no-photo { display: grid; place-items: center; height: 100%; font-size: 13px; color: var(--text-muted); }
+.bra-card-badge { position: absolute; left: 8px; bottom: 8px; padding: 4px 8px; border-radius: 4px; background: var(--white); font-size: 12px; font-weight: 600; }
+.bra-card-colours { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.bra-card-colours span { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .25); }
+.bra-card h3 { margin-top: 10px; font-size: 15px; font-weight: 600; }
+.bra-card-link:hover h3 { text-decoration: underline; text-underline-offset: 3px; }
+.bra-card-meta, .bra-card-sizes { font-size: 13px; line-height: 1.5; color: var(--text-muted); }
+.bra-card-price { margin: 4px 0; font-size: 15px; font-weight: 600; }
+.bra-card-price s { margin-left: 8px; font-weight: 400; color: var(--text-muted); }
+.bra-card-wish { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--white); font-size: 16px; color: var(--text); }
+
+.bras-state { padding: 60px 0; text-align: center; }
+.bras-state .bras-btn { margin-top: 16px; }
+.bras-bottom-bar { display: none; }
+
+/* Dialogs */
+.bras-page dialog { border: 0; padding: 0; background: var(--white); color: var(--text); }
+.bras-page dialog::backdrop { background: rgba(0, 0, 0, .5); }
+.bras-drawer { width: min(420px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; }
+.bras-drawer .bras-dialog-body { display: flex; flex-direction: column; height: 100%; }
+.bras-dialog-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 12px 12px 24px; border-bottom: 1px solid var(--border); }
+.bras-dialog-head h2 { font-size: 18px; }
+.bras-close { width: 44px; height: 44px; background: none; border: 0; font-size: 26px; line-height: 1; color: var(--text); }
+.bras-drawer-groups { flex: 1; overflow-y: auto; padding: 0 24px; }
+.bras-drawer-groups section { padding: 20px 0; border-bottom: 1px solid var(--border); }
+.bras-drawer-groups section h2 { margin-bottom: 12px; }
+.bras-drawer-groups section > div + div { margin-top: 16px; }
+.bras-colour { display: flex; align-items: center; gap: 8px; }
+.bras-colour span { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .25); }
+.bras-drawer-foot { display: flex; gap: 12px; padding: 16px 24px; border-top: 1px solid var(--border); }
+.bras-drawer-foot .bras-btn-dark { flex: 1; }
+.bras-guide { width: min(480px, calc(100vw - 32px)); margin: auto; border-radius: 8px; }
+.bras-guide table { width: calc(100% - 48px); margin: 12px 24px; border-collapse: collapse; font-size: 14px; }
+.bras-guide :is(th, td) { padding: 8px; text-align: left; border-bottom: 1px solid var(--border); }
+.bras-guide .bras-dialog-body > p { padding: 0 24px 20px; font-size: 14px; }
+
+@media (max-width: 1024px) {
+  .bras-page { padding-inline: 24px; }
+  .bras-toolbar { top: 64px; scroll-margin-top: 64px; }
+  .bras-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 768px) {
+  .bras-page { padding: 10px 16px 100px; }
+  .bras-page h1 { font-size: 28px; margin: 4px 0 10px; }
+  .bras-sizes { padding: 6px 14px 14px; }
+  .bras-sizes-head > div { gap: 14px; }
+  .bras-size-groups { flex-direction: column; flex-wrap: nowrap; gap: 12px; }
+  .bras-label { margin-bottom: 6px; }
+  .bras-size-groups .bras-size-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .bras-size-groups .bras-size { min-width: 0; padding: 0; }
+  .bras-style-title { margin: 18px 0 8px; }
+  .bras-styles { scrollbar-width: none; gap: 14px; margin-inline: -16px; padding-inline: 16px; }
+  .bras-style { flex-basis: 76px; font-size: 13px; }
+  .bras-styles::-webkit-scrollbar { display: none; }
+  .bras-style-photo { width: 76px; height: 76px; }
+  .bras-toolbar { position: static; margin-top: 12px; }
+  .bras-filter-btn { display: none; }
+  .bras-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 12px; }
+  .bras-bottom-bar { position: fixed; inset: auto 0 0; z-index: 900; display: flex; gap: 10px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--white); border-top: 1px solid var(--border); }
+  .bras-bottom-bar .bras-btn { flex: 1; }
+  body:has(.bras-bottom-bar) .whatsapp-float { bottom: 80px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bras-size, .bras-style-photo { transition: border-color .15s, box-shadow .15s, background-color .15s; }
+}
