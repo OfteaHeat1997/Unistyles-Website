@@ -17,7 +17,7 @@ export function storeCategories(categories) {
     const group = ['bras', 'panties', 'shapewear'].includes(slug)
       ? 'Lingerie' : slug === 'accesorios' ? 'Accessories' : 'Beauty'
     links.set(slug, {
-      slug, group, link: '/' + slug, name: menuLabels[slug] || entry.name,
+      recordId: entry.id, slug, group, link: '/' + slug, name: menuLabels[slug] || entry.name,
       image: entry.image, legacyImage: fallback.image
     })
   }
@@ -33,7 +33,7 @@ export function storeBrands(brands) {
     const brand = BRANDS.find(b => b.id === brandKey(entry.slug) || b.id === brandKey(entry.name))
     if (!brand || links.has(brand.id)) continue
     links.set(brand.id, {
-      ...brand, image: entry.logo, legacyImage: '/images/brand-' + brand.id + '.png',
+      ...brand, recordId: entry.slug ? entry.id : undefined, image: entry.logo, legacyImage: '/images/brand-' + brand.id + '.png',
       link: '/brand/' + brand.id
     })
   }

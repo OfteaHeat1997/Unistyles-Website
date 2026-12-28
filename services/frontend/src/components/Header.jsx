@@ -2,15 +2,14 @@ import { useStoreContact } from '../hooks/useStoreContact'
 import { useState, useEffect, useRef } from 'react'
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { cartStore } from '../stores/cartStore'
-import { useCategories } from '../hooks/useProducts'
+import ProductImage from './ProductImage'
+import { useCategories, useBrands, useHomepage } from '../hooks/useProducts'
 import { useAuth } from '../contexts/AuthContext'
 import CartSidebar from './CartSidebar'
 import AnimatedLogo from './AnimatedLogo'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 import { storeCategories, storeBrands } from './storeNavigation'
 import './StoreHeader.css'
-
-const brands = storeBrands()
 
 function MenuLinks({ links }) {
   return links.map(({ link, name }) => <li key={link}><Link to={link}>{name}</Link></li>)
@@ -32,6 +31,10 @@ function Header() {
   const location = useLocation()
   const { isAuthenticated } = useAuth()
   const { data } = useCategories()
+  const { data: cmsBrands } = useBrands()
+  const { data: homepage } = useHomepage()
+  const brands = storeBrands(cmsBrands)
+  const promotion = homepage?.promoBanner
   const categories = storeCategories(data)
   const accessories = categories.find(c => c.group === 'Accessories')
   const groups = ['Lingerie', 'Beauty'].map(name => {
@@ -137,9 +140,9 @@ function Header() {
                       </div>}
                       {name === 'Lingerie' ? (
                         <div className="mega-col mega-featured">
-                          <Link className="mega-brand-card" to="/brand/leonisa">
-                            <img src="/images/LEONISA_HD_07.jpg" alt="" loading="lazy" />
-                            <div className="mega-brand-info"><span>Featured Brand</span><strong>LEONISA</strong></div>
+                          <Link className="mega-brand-card" to={promotion?.buttonLink || '/brand/leonisa'}>
+                            <ProductImage src={promotion?.menuImage} artworkFallback="/images/LEONISA_HD_07.jpg" alt="" loading="lazy" />
+                            <div className="mega-brand-info"><span>{promotion?.label || 'Featured Brand'}</span><strong>{promotion?.title || 'LEONISA'}</strong></div>
                           </Link>
                         </div>
                       ) : (

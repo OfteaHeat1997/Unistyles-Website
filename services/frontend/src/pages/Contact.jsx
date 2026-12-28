@@ -1,15 +1,19 @@
+import PageContent from '../components/PageContent'
+import { studio } from '../services/homeContent'
+import { usePage } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
-import { BUSINESS } from '../config'
 import { getGeneralQuestionUrl } from '../utils/whatsapp'
 import './StoreInfo.css'
 
 function Contact() {
-  const { phone, chat } = useStoreContact()
+  const { data: page } = usePage('contact')
+  const { phone, chat, email, tagline, location, social, hours } = useStoreContact()
   return (
     <section className="store-info store-contact">
-      <h1>Contact Us</h1>
-      <p>Ask about a product, your order or delivery in Curaçao.</p>
+      <h1 {...studio('pages', page?.id, 'title')}>{page?.title || 'Contact Us'}</h1>
+      <p {...studio('pages', page?.id, 'excerpt')}>{page?.excerpt || 'Ask about a product, your order or delivery in Curaçao.'}</p>
+      <PageContent page={page} />
       <div className="store-contact-grid">
         <div>
           <h2>Get in touch</h2>
@@ -18,15 +22,15 @@ function Contact() {
           </a>
           <dl>
             <dt>Phone</dt><dd><a href={'tel:' + phone}>{phone}</a></dd>
-            <dt>Email</dt><dd><a href={'mailto:' + BUSINESS.email}>{BUSINESS.email}</a></dd>
-            <dt>Location</dt><dd>{BUSINESS.location}</dd>
+            <dt>Email</dt><dd><a href={'mailto:' + encodeURIComponent(email).replace('%40','@')}>{email}</a></dd>
+            <dt>Location</dt><dd>{location}</dd>
             <dt>Hours in Curaçao</dt>
-            <dd>Monday to Friday · {BUSINESS.hours.weekdays}<br />Saturday · {BUSINESS.hours.saturday}<br />Sunday · {BUSINESS.hours.sunday}</dd>
+            <dd>Monday to Friday · {hours.weekdays}<br />Saturday · {hours.saturday}<br />Sunday · {hours.sunday}</dd>
           </dl>
           <nav aria-label="Social profiles">
-            <a href={BUSINESS.social.instagram} target="_blank" rel="noopener noreferrer">Instagram</a>
-            <a href={BUSINESS.social.facebook} target="_blank" rel="noopener noreferrer">Facebook</a>
-            <a href={BUSINESS.social.tiktok} target="_blank" rel="noopener noreferrer">TikTok</a>
+            <a href={social.instagram} target="_blank" rel="noopener noreferrer">Instagram</a>
+            <a href={social.facebook} target="_blank" rel="noopener noreferrer">Facebook</a>
+            <a href={social.tiktok} target="_blank" rel="noopener noreferrer">TikTok</a>
           </nav>
         </div>
         <form action={'https://wa.me/' + chat} method="get" target="_blank" rel="noopener noreferrer">

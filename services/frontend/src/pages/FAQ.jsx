@@ -1,3 +1,7 @@
+import PageContent, { usePageSections } from '../components/PageContent'
+import { faqEntries } from '../services/faqContent'
+import { studio } from '../services/homeContent'
+import { usePage } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
 import { getGeneralQuestionUrl } from '../utils/whatsapp'
@@ -17,19 +21,22 @@ const questions = [
 ]
 
 export default function FAQ() {
+  const { data: page } = usePage('faq')
+  const cmsQuestions = faqEntries(usePageSections(page))
   const { chat } = useStoreContact()
   return (
     <section className="store-info store-faq">
       <Link to="/">Home</Link>
-      <h1>Frequently Asked Questions</h1>
-      {questions.map(([question, answer]) => (
+      <h1 {...studio('pages', page?.id, 'title')}>{page?.title || 'Frequently Asked Questions'}</h1>
+      {(cmsQuestions.length ? cmsQuestions.map(({ question, answers }) => [question, answers.map((answer, i) => <span key={i}>{i > 0 && <br />}{answer}</span>)]) : questions).map(([question, answer]) => (
         <details key={question} name="store-faq">
           <summary>{question}</summary>
           <p>{answer}</p>
         </details>
       ))}
+      {!cmsQuestions.length && <PageContent page={page} />}
       <aside>
-        <h2>Still have questions?</h2>
+        <h2 {...studio('pages', page?.id, 'excerpt')}>{page?.excerpt || 'Still have questions?'}</h2>
         <a href={getGeneralQuestionUrl(chat)} className="btn-whatsapp" target="_blank" rel="noopener noreferrer">
           Chat on WhatsApp
         </a>

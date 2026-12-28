@@ -1,6 +1,7 @@
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
-import { useState } from 'react'
+import { studio, inOrder } from '../services/homeContent'
+import { useState, useEffect } from 'react'
 import { useHomepage, useCategories, useBrands, useAvailableSelection } from '../hooks/useProducts'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 import HeroSlider from '../components/HeroSlider'
@@ -20,11 +21,11 @@ function availableProducts(products) {
   return [...valid.values()]
 }
 
-function ProductSelection({ title, products, id }) {
+function ProductSelection({ title, products, id, edit }) {
   const [expanded, setExpanded] = useState(false)
   if (!products.length) return null
   return (
-    <section className="products-section" aria-label={title}>
+    <section className="products-section" aria-label={title} {...edit}>
       <div className="container">
         <div className="section-header">
           <h2>{title}</h2>
@@ -60,12 +61,29 @@ function Home() {
   const { data: homepageData, isLoading, refetch, isFetching } = useHomepage()
   const { data: categories } = useCategories()
   const { data: brands } = useBrands()
-  const displayCategories = storeCategories(categories)
+  const promo = homepageData?.promoBanner || {}
+  const homeEdit = (...fields) => studio('homepage', homepageData?.id, ...fields)
+  const menuCategories = storeCategories(categories)
+  const pinned = inOrder(categories, homepageData?.featuredCategoryIds || []).slice(0, 8)
+  const displayCategories = pinned.length ? storeCategories(pinned) : menuCategories
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="description"]')
+    const title = document.title
+    const description = meta?.content
+    if (homepageData?.seoTitle) document.title = homepageData.seoTitle
+    if (meta && homepageData?.seoDescription) meta.content = homepageData.seoDescription
+    return () => {
+      document.title = title
+      if (meta) meta.content = description
+    }
+  }, [homepageData?.seoTitle, homepageData?.seoDescription])
   const displayBrands = storeBrands(brands)
   const newArrivals = availableProducts(homepageData?.newArrivals)
   const featured = availableProducts(homepageData?.featuredProducts)
   const fallback = useAvailableSelection(!isLoading && !newArrivals.length && !featured.length)
-  const title = newArrivals.length ? 'New Releases' : featured.length ? 'Featured Products' : 'Available now'
+  const arrivalsTitle = promo.arrivalsTitle || 'New Releases'
+  const featuredTitle = promo.featuredTitle || 'Featured Products'
+  const title = newArrivals.length ? arrivalsTitle : featured.length ? featuredTitle : 'Available now'
   const carouselProducts = (newArrivals.length ? newArrivals : featured.length ? featured : fallback.data || []).slice(0, 7).map(product => ({
     ...product,
     subtitle: product.brand?.name || (typeof product.brand === 'string' ? product.brand : product.categoryName),
@@ -88,10 +106,11 @@ function Home() {
       {displayCategories.length > 0 && (
         <section className="shop-by-category">
           <div className="container">
-            <h2 className="shop-category-title">Shop by Category</h2>
+            <h2 className="shop-category-title" {...homeEdit('featured_categories', 'promo_banner')}>{promo.categoriesTitle || 'Shop by Category'}</h2>
             <div className="shop-category-grid">
               {displayCategories.map(category => (
-                <Link to={category.link} className="shop-category-card" key={category.slug}>
+                <Link to={category.link} className="shop-category-card" key={category.slug}
+                  {...(category.recordId ? studio('categories', category.recordId, 'name','image','show_in_menu') : {})}>
                   <ProductImage product={category} artworkFallback={category.legacyImage} alt="" loading="lazy" />
                   <span className="shop-category-name">{category.name}</span>
                 </Link>
@@ -101,24 +120,24 @@ function Home() {
         </section>
       )}
 
-      <ProductSelection title="New Releases" products={newArrivals} id="new-releases" />
+      <ProductSelection title={arrivalsTitle} edit={homeEdit('new_arrivals', 'promo_banner')} products={newArrivals} id="new-releases" />
 
       {/* Featured Banner */}
-      <section className="featured-banner">
+      <section className="featured-banner" {...homeEdit('promo_banner')}>
         <div className="banner-content">
           <div className="banner-text">
-            <span className="banner-label">Featured Brand</span>
-            <h2>LEONISA</h2>
-            <p>Explore Leonisa bras, lingerie and shapewear. Choose a style to see available sizes and colours.</p>
-            <Link to="/brand/leonisa" className="btn-primary">Shop Leonisa</Link>
+            <span className="banner-label">{promo.label || 'Featured Brand'}</span>
+            <h2>{promo.title || 'LEONISA'}</h2>
+            <p>{promo.text || 'Explore Leonisa bras, lingerie and shapewear. Choose a style to see available sizes and colours.'}</p>
+            <Link to={promo.buttonLink || '/brand/leonisa'} className="btn-primary">{promo.buttonText || 'Shop Leonisa'}</Link>
           </div>
           <div className="banner-image">
-            <img src="/images/LEONISA_HD_03.jpg" alt="Leonisa collection" loading="lazy" />
+            <ProductImage src={promo.image} artworkFallback="/images/LEONISA_HD_03.jpg" alt={promo.alt || promo.title || 'Leonisa collection'} loading="lazy" />
           </div>
         </div>
       </section>
 
-      <ProductSelection title="Featured Products" products={featured} id="featured-products" />
+      <ProductSelection title={featuredTitle} edit={homeEdit('featured_products', 'promo_banner')} products={featured} id="featured-products" />
 
       {/* Trust Features */}
       <section className="trust-section">
@@ -181,11 +200,12 @@ function Home() {
       {displayBrands.length > 0 && <section className="brands-section-new">
         <div className="container">
           <div className="section-header centered">
-            <h2>Our Brands</h2>
+            <h2 {...homeEdit('promo_banner')}>{promo.brandsTitle || 'Our Brands'}</h2>
           </div>
           <div className="brands-logo-grid">
             {displayBrands.map((brand) => (
-              <Link to={brand.link} className="brand-logo-card" key={brand.name}>
+              <Link to={brand.link} className="brand-logo-card" key={brand.id}
+                {...(brand.recordId ? studio('brands', brand.recordId, 'name','logo','featured') : {})}>
                 <div className="brand-logo-wrapper">
                   <ProductImage product={brand} artworkFallback={brand.legacyImage} alt={brand.name} loading="lazy" />
                 </div>

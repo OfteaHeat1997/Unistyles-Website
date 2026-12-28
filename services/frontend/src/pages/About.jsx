@@ -1,3 +1,7 @@
+import { useMemo } from 'react'
+import { studio } from '../services/homeContent'
+import ProductImage from '../components/ProductImage'
+import { usePage, useHomepage, useBrands } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
@@ -6,16 +10,29 @@ import { storeBrands } from '../components/storeNavigation'
 import './StoreInfo.css'
 
 function About() {
+  const { data: page } = usePage('about')
   const { chat } = useStoreContact()
+  const { data: home } = useHomepage()
+  const { data: brands } = useBrands()
+  const media = home?.promoBanner || {}
+  // Read only plain headings and paragraphs. Never attach CMS markup to the document.
+  const copy = useMemo(() => {
+    if (!page?.content) return null
+    const template = document.createElement('template')
+    template.innerHTML = page.content
+    const paragraphs = [...template.content.querySelectorAll('p')].map(p => p.textContent.trim()).filter(Boolean)
+    const heading = template.content.querySelector('h2,h3')?.textContent.trim()
+    return paragraphs.length ? { heading, paragraphs } : null
+  }, [page?.content])
   return (
     <div className="about-page">
       {/* Hero Section */}
-      <section className="about-hero">
+      <section className="about-hero" style={media.aboutHero ? { backgroundImage: 'url("' + media.aboutHero + '"), url("/images/LEONISA_HD_01.jpg")' } : undefined}>
         <div className="about-hero-overlay"></div>
         <div className="about-hero-content">
           <span className="about-tagline">UniStyles · Curaçao</span>
-          <h1>About UniStyles</h1>
-          <p>Lingerie, beauty and accessories for everyday life in Curaçao.</p>
+          <h1 {...studio('pages', page?.id, 'title')}>{page?.title || 'About UniStyles'}</h1>
+          <p {...studio('pages', page?.id, 'excerpt')}>{page?.excerpt || 'Lingerie, beauty and accessories for everyday life in Curaçao.'}</p>
         </div>
       </section>
 
@@ -23,14 +40,16 @@ function About() {
       <section className="about-mission">
         <div className="about-container">
           <div className="mission-grid">
-            <div className="mission-text">
+            <div className="mission-text" {...studio('pages', page?.id, 'content')}>
               <span className="section-label">Our collection</span>
-              <h2>Start with the fit</h2>
+              <h2>{copy?.heading || 'Start with the fit'}</h2>
+              {copy ? copy.paragraphs.map((text, i) => <p key={i}>{text}</p>) : <>
               <p>Looking for a familiar bra? Use the reference on its label to find the style, then check the available colours and sizes. Some styles use a band and cup size, while others use letters.</p>
               <p>If you’re unsure, send us the reference and the size you usually wear. We can help you compare your options.</p>
+              </>}
             </div>
             <div className="mission-image">
-              <img src="/images/LEONISA_HD_02.jpg" alt="Leonisa lingerie collection" loading="lazy" />
+              <ProductImage src={media.aboutImage} artworkFallback="/images/LEONISA_HD_02.jpg" alt="Leonisa lingerie collection" loading="lazy" />
             </div>
           </div>
         </div>
@@ -41,7 +60,7 @@ function About() {
         <div className="about-container">
           <div className="story-grid">
             <div className="story-image">
-              <img src="/images/LEONISA_HD_04.jpg" alt="Leonisa collection" loading="lazy" />
+              <ProductImage src={media.aboutJourney} artworkFallback="/images/LEONISA_HD_04.jpg" alt="Leonisa collection" loading="lazy" />
             </div>
             <div className="story-text">
               <span className="section-label">Beauty</span>
@@ -115,9 +134,10 @@ function About() {
             <h2>Shop by brand</h2>
           </div>
           <div className="about-brands-grid">
-            {storeBrands().map(brand => (
+            {storeBrands(brands).map(brand => (
               <Link className="about-brand-item" key={brand.id} to={brand.link}>
-                <h4>{brand.name}</h4>
+                <ProductImage product={brand} artworkFallback={brand.legacyImage} alt={brand.name} loading="lazy"
+                  style={{width: '100px', maxWidth: '100%', height: '50px', objectFit: 'contain'}} />
                 <p>{brand.category}</p>
               </Link>
             ))}

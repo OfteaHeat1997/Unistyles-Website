@@ -1,12 +1,18 @@
+import PageContent, { usePageSections } from '../components/PageContent'
+import { studio } from '../services/homeContent'
+import { usePage } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
 import { getGeneralQuestionUrl } from '../utils/whatsapp'
 import { ContactEmail, Returns, StorePolicy } from './StorePolicy'
 
 export default function Terms() {
+  const { data: page } = usePage('terms')
+  const hasCmsCopy = usePageSections(page).length > 0
   const { chat } = useStoreContact()
   return (
-    <StorePolicy title="Terms & Conditions">
+    <StorePolicy title={<span {...studio('pages', page?.id, 'title')}>{page?.title || 'Terms & Conditions'}</span>}>
+      {hasCmsCopy ? <PageContent page={page} /> : <>
       <h2>1. General</h2>
       <p>These terms govern your use of the UniStyles Curaçao website and purchases made through it. By using our website, you agree to these terms.</p>
       <h2>2. Products & Pricing</h2>
@@ -21,6 +27,8 @@ export default function Terms() {
       <p>We handle your personal information as described in our <Link to="/privacy">Privacy Policy</Link>.</p>
       <h2>7. Contact</h2>
       <p>If you have questions about these terms, email <ContactEmail /> or <a href={getGeneralQuestionUrl(chat)} target="_blank" rel="noopener noreferrer">contact us on WhatsApp</a>.</p>
+      </>}
+      {!hasCmsCopy && <PageContent page={page} />}
     </StorePolicy>
   )
 }

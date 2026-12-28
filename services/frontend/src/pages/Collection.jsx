@@ -1,7 +1,7 @@
 import { useStoreContact } from '../hooks/useStoreContact'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
-import { useProductsByCategory } from '../hooks/useProducts'
+import { useProductsByCategory, useCategory } from '../hooks/useProducts'
 import { getCategoryHelpUrl } from '../utils/whatsapp'
 import QuickViewModal from '../components/QuickViewModal'
 import CatalogDialog from '../components/CatalogDialog'
@@ -15,7 +15,8 @@ const empty = []
 
 export default function Collection({ category, ...props }) {
   const query = useProductsByCategory(category)
-  return <CollectionView category={category} query={query} {...props} />
+  const { data: content } = useCategory(category)
+  return <CollectionView category={category} query={query} {...props} title={content?.name || props.title} description={content?.description || props.description} />
 }
 
 function Routine({ items }) {

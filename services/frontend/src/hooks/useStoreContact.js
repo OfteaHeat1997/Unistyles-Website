@@ -1,6 +1,7 @@
 import {useDeliveryZones} from './useDeliveryZones'
 import {useBusinessSettings} from './useProducts'
 import {BUSINESS} from '../config'
+import { profileContent } from '../services/profileContent'
 
 function digits(value,fallback){
   const n=String(value||'').replace(/[^0-9]/g,'')
@@ -13,6 +14,8 @@ export function useStoreContact(){
   const {policy}=useDeliveryZones()
   const {data}=useBusinessSettings()
   return {
+    ...profileContent(data, BUSINESS),
+    email: /^[^@\s?#]+@[^@\s?#]+\.[^@\s?#]+$/.test(data?.email || '') ? data.email : BUSINESS.email,
     phone:'+'+digits(policy?.storePhone||data?.phone,BUSINESS.phone),
     chat:digits(policy?.storeChat||data?.whatsappNumber,BUSINESS.whatsapp)
   }
