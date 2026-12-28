@@ -74,7 +74,7 @@ function Register() {
       } else {
         navigate('/login', { replace: true, state: { from: location.state?.from,
           notice: result.needsVerification
-            ? 'Account created. Check your inbox and spam folder for the verification link. If it does not arrive, sign in to request another.'
+            ? 'If your account needs verification, check your inbox and spam folder. Sign in to request another link or reset your password.'
             : 'Account created. You can now sign in.' } })
       }
     } catch (err) {

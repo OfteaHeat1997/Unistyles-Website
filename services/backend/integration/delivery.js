@@ -30,24 +30,33 @@ test('checkout, scheduling, payment and delivery', async t => {
         app.use('/' + route, require('../src/routes/' + route));
     app.use(require('../src/middleware/errorHandler').errorHandler);
     const server = app.listen(0, '127.0.0.1');
+    const activeTokens = [];
+    const sessions = require('../src/services/accountSessions');
     t.after(async () => {
         server.close();
+        await Promise.allSettled(activeTokens.map(token => sessions.logout(token)));
         redis.disconnect();
         await db.query('DROP SCHEMA ' + schema + ' CASCADE');
         await db.pool.end();
     });
     await db.query('CREATE SCHEMA ' + schema);
-    for (const file of ['init.sql','migrations/002_delivery_zones.sql','migrations/003_address_geocoding.sql','migrations/004_delivery_policy.sql','migrations/005_fulfilment.sql'])
-        await db.query(readFileSync(join(__dirname, '../../../database', file), 'utf8'));
+    await db.query(readFileSync(join(__dirname, '../../../database/init.sql'), 'utf8'));
+    // Exercise the same runner and physical SQL files shipped in the API container.
+    const migrations = join(__dirname, '../migrations');
+    const migrate = require('../src/migrateDelivery');
+    const client = await db.getClient();
+    try { await migrate(client, migrations); }
+    finally { client.release(); }
     await db.query(`CREATE TABLE products (id int PRIMARY KEY, ref text, name text, price numeric,
         in_stock boolean, stock_quantity int, image text, legacy_image text);
         INSERT INTO products VALUES (1,'U1','Test',100,true,30,null,null);
         INSERT INTO coupons(code, discount_type, discount_value) VALUES ('LESS','fixed',10)`);
-    const { generateToken } = require('../src/middleware/auth');
     async function user(admin) {
-        const { rows } = await db.query(`INSERT INTO users(email,password_hash,is_admin)
-            VALUES ($1,'unused',$2) RETURNING *`, [randomUUID() + '@example.invalid', admin]);
-        return { Authorization: 'Bearer ' + generateToken(rows[0]) };
+        const { rows } = await db.query(`INSERT INTO users(email,password_hash,is_admin,is_verified)
+            VALUES ($1,'unused',$2,true) RETURNING *`, [randomUUID() + '@example.invalid', admin]);
+        const { token } = await sessions.start(rows[0]);
+        activeTokens.push(token);
+        return { Authorization: 'Bearer ' + token };
     }
     const owner = await user(true);
     const customer = await user(false);
@@ -79,8 +88,8 @@ test('checkout, scheduling, payment and delivery', async t => {
     await t.test('pickup before calendar setup and safe repeated deployment',async()=>{
         const client=await db.getClient();
         try {
-            const migrate=require('../src/migrateDelivery');
-            for(let i=0;i<2;i++) await migrate(client,join(__dirname,'../../../database/migrations'));
+            for(let i=0;i<2;i++) await migrate(client,migrations);
+            assert.deepEqual(await require('../src/services/checkoutSchema')(client), { store: [], logistics: [] });
         } finally {client.release();}
         const q=await request('/delivery/quote',{}, {});
         assert.equal(q.coordinatePickup,true);

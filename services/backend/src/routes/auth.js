@@ -22,24 +22,40 @@ function sessionError(res, error) {
 }
 const { asyncHandler } = require('../middleware/errorHandler');
 const db = require('../utils/db');
+const mail = require('../services/mail');
 
 // Public feature flags only. Never return table names, account data or credentials.
 router.get('/availability', asyncHandler(async (req, res) => {
     const { rows: [state] } = await db.query(`
-        SELECT count(*) = 8 AS ready FROM pg_attribute
+        SELECT count(*) = 10 AS ready FROM pg_attribute
         WHERE attrelid = to_regclass('users') AND NOT attisdropped
-          AND attname IN ('id','email','password_hash','first_name','last_name','is_admin','is_verified','phone')`);
+          AND attname IN ('id','email','password_hash','first_name','last_name','is_admin','is_verified','phone','created_at','updated_at')`);
     const signIn = state?.ready === true;
-    const accountMail = Boolean(signIn && process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD?.trim());
+    const accountMail = signIn && await mail.available();
     res.json({ signIn, register: accountMail, recovery: accountMail });
 }));
 
-// Do not create an account that can never be verified or promise unavailable email.
-function requireAccountEmail(req, res, next) {
-    if (!process.env.SMTP_USER?.trim() || !process.env.SMTP_PASSWORD?.trim()) {
+// Test the common service before looking up an address. Never reveal its status per recipient.
+const requireAccountEmail = asyncHandler(async (req, res, next) => {
+    if (!await mail.available()) {
         return res.status(503).json({ error: 'Account email is temporarily unavailable. Please try again later or contact the store.' });
     }
     next();
+});
+
+// Keep SMTP latency, provider errors and private links out of the public response.
+function sendAccountMessage(user, reset = false) {
+    Promise.resolve().then(() => {
+        const notifications = require('../utils/notifications');
+        if (reset) {
+            const url = mail.publicOrigin() + '/reset-password?token=' + sessions.resetLinkToken(user);
+            return notifications.sendPasswordResetEmail(user, url);
+        }
+        const token = require('jsonwebtoken').sign(
+            { id: user.id, purpose: 'email-verification' }, process.env.JWT_SECRET, { expiresIn: '7d' }
+        );
+        return notifications.sendVerificationEmail(user, mail.publicOrigin() + '/verify-email?token=' + token);
+    }).catch(() => console.error('Account email delivery was not confirmed.'));
 }
 
 // ===========================================
@@ -47,7 +63,7 @@ function requireAccountEmail(req, res, next) {
 // ===========================================
 router.post('/register', requireAccountEmail,
     [
-        body('email').isEmail().normalizeEmail(),
+        body('email').isString().bail().isEmail().normalizeEmail(),
         passwordRule('password'),
         body('firstName').trim().notEmpty(),
         body('lastName').trim().notEmpty(),
@@ -61,54 +77,19 @@ router.post('/register', requireAccountEmail,
 
         const { email, password, firstName, lastName, phone } = req.body;
 
-        // Check if user exists
-        const existingUser = await db.query(
-            'SELECT id FROM users WHERE email = $1',
-            [email]
-        );
-
-        if (existingUser.rows.length > 0) {
-            return res.status(409).json({ error: 'Email already registered' });
-        }
-
-        // Hash password
+        // Rely on the unique email constraint even for concurrent registration attempts.
+        // Never modify existing credentials or remove an account after an SMTP failure.
         const passwordHash = await bcrypt.hash(password, 12);
-
-        // Create user
         const result = await db.query(
-            `INSERT INTO users (email, password_hash, first_name, last_name, phone)
-             VALUES ($1, $2, $3, $4, $5)
-             RETURNING id, email, first_name, last_name, phone, created_at`,
+            `INSERT INTO users (email, password_hash, first_name, last_name, phone, is_verified)
+             VALUES ($1, $2, $3, $4, $5, false)
+             ON CONFLICT (email) DO NOTHING
+             RETURNING id, email, first_name`,
             [email, passwordHash, firstName, lastName, phone]
         );
-
-        const user = result.rows[0];
-        user.role = 'customer';
-
-        // Send verification email (non-blocking, don't fail registration)
-        try {
-            const jwt = require('jsonwebtoken');
-            const verifyToken = jwt.sign(
-                { id: user.id, purpose: 'email-verification' },
-                process.env.JWT_SECRET,
-                { expiresIn: '7d' }
-            );
-            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
-            const verifyUrl = `${siteUrl}/verify-email?token=${verifyToken}`;
-
-            const { sendVerificationEmail } = require('../utils/notifications');
-            if (typeof sendVerificationEmail === 'function') {
-                sendVerificationEmail(user, verifyUrl).catch(err =>
-                    console.error('Verification email failed:', err.message)
-                );
-            }
-
-        } catch (err) {
-            console.error('Failed to send verification email:', err.message);
-        }
-
-        res.status(201).json({
-            message: 'Please check your email to verify your account before signing in.',
+        if (result.rows[0]) sendAccountMessage(result.rows[0]);
+        res.status(202).json({
+            message: 'If your account needs verification, check your inbox or sign in to request another link.',
             needsVerification: true
         });
     })
@@ -161,7 +142,7 @@ router.post('/verify-email',
 // Resend email verification link
 // ===========================================
 router.post('/resend-verification', requireAccountEmail,
-    [body('email').isEmail().normalizeEmail()],
+    [body('email').isString().bail().isEmail().normalizeEmail()],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
@@ -174,27 +155,9 @@ router.post('/resend-verification', requireAccountEmail,
             [email]
         );
 
-        if (result.rows.length > 0 && !result.rows[0].is_verified) {
-            const user = result.rows[0];
-            const jwt = require('jsonwebtoken');
-            const verifyToken = jwt.sign(
-                { id: user.id, purpose: 'email-verification' },
-                process.env.JWT_SECRET,
-                { expiresIn: '7d' }
-            );
-            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
-            const verifyUrl = `${siteUrl}/verify-email?token=${verifyToken}`;
-
-            const { sendVerificationEmail } = require('../utils/notifications');
-            if (typeof sendVerificationEmail === 'function') {
-                sendVerificationEmail(user, verifyUrl).catch(err =>
-                    console.error('Verification email failed:', err.message)
-                );
-            }
-        }
-
-        // Always return success to prevent email enumeration
-        res.json({ message: 'If the account exists and is unverified, a new verification email has been sent.' });
+        const user = result.rows[0];
+        if (user && !user.is_verified) sendAccountMessage(user);
+        res.json({ message: 'If the account needs verification, check your inbox for the next steps.' });
     })
 );
 
@@ -203,7 +166,7 @@ router.post('/resend-verification', requireAccountEmail,
 // ===========================================
 router.post('/login',
     [
-        body('email').isEmail().normalizeEmail(),
+        body('email').isString().bail().isEmail().normalizeEmail(),
         body('password').isString().notEmpty().isLength({ max: 1024 })
     ],
     asyncHandler(async (req, res) => {
@@ -310,7 +273,7 @@ router.post('/logout', asyncHandler(async (req, res) => {
 // Sends a password reset link via email
 // ===========================================
 router.post('/forgot-password', requireAccountEmail,
-    [body('email').isEmail().normalizeEmail()],
+    [body('email').isString().bail().isEmail().normalizeEmail()],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
@@ -322,28 +285,8 @@ router.post('/forgot-password', requireAccountEmail,
         // Find user (always return success to prevent email enumeration)
         const result = await db.query('SELECT id, email, first_name, password_hash FROM users WHERE email = $1', [email]);
 
-        if (result.rows.length > 0) {
-            const user = result.rows[0];
-            const resetToken = sessions.resetLinkToken(user);
-
-            // Build reset URL
-            const siteUrl = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
-            const resetUrl = `${siteUrl}/reset-password?token=${resetToken}`;
-
-            // Send email (best-effort, don't fail the request)
-            try {
-                const { sendPasswordResetEmail } = require('../utils/notifications');
-                if (typeof sendPasswordResetEmail === 'function') {
-                    await sendPasswordResetEmail(user, resetUrl);
-                }
-            } catch (err) {
-                console.error('Failed to send password reset email:', err.message);
-            }
-
-        }
-
-        // Always return success (security: don't reveal if email exists)
-        res.json({ message: 'If an account exists with that email, a reset link has been sent.' });
+        if (result.rows[0]) sendAccountMessage(result.rows[0], true);
+        res.json({ message: 'If the account exists, check your inbox for reset instructions.' });
     })
 );
 

@@ -3,7 +3,7 @@
 // With retry logic for reliable delivery
 // ===========================================
 
-const nodemailer = require('nodemailer');
+const mail = require('../services/mail');
 const whatsapp = require('../services/whatsapp');
 
 /**
@@ -26,17 +26,6 @@ async function withRetry(fn, label, maxRetries = 3) {
     }
 }
 
-// Email transporter
-const transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST || 'smtp.gmail.com',
-    port: process.env.SMTP_PORT || 587,
-    secure: Number(process.env.SMTP_PORT) === 465,
-    auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASSWORD
-    }
-});
-
 /**
  * Send order confirmation email
  */
@@ -50,6 +39,7 @@ function escapeHtml(text) {
 }
 
 async function sendOrderConfirmation(order, items) {
+    if (!await mail.available()) return;
     const email = order.user_id ? null : order.guest_email;
 
     if (!email && !order.user_id) {
@@ -65,17 +55,15 @@ async function sendOrderConfirmation(order, items) {
         toEmail = result.rows[0]?.email;
     }
 
-    if (!toEmail || !process.env.SMTP_USER) return;
+    if (!toEmail) return;
     const address = typeof order.shipping_address === 'string' ? JSON.parse(order.shipping_address) : order.shipping_address;
-    const tracking = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173')
-        + require('../middleware/orderAccess').privateLink(order);
+    const tracking = mail.publicOrigin() + require('../middleware/orderAccess').privateLink(order);
 
     const itemsList = items.map(item =>
         `- ${lineLabel(item)} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
     ).join('\n');
 
     const mailOptions = {
-        from: process.env.EMAIL_FROM || 'Unistyles <info@unistylescuracao.com>',
         to: toEmail,
         subject: `Order Received - ${order.order_number}`,
         text: `
@@ -104,7 +92,7 @@ ${address.city}
 ${order.delivery_date ? `Delivery Date: ${order.delivery_date}` : ''}
 ${order.delivery_time_slot ? `Time Slot: ${order.delivery_time_slot}` : ''}
 
-If you have any questions, contact us via WhatsApp: ${process.env.WHATSAPP_NUMBER}
+If you have any questions, contact us via WhatsApp: ${WHATSAPP_NUMBER}
 
 Thank you for shopping with Unistyles!
         `,
@@ -153,12 +141,12 @@ Thank you for shopping with Unistyles!
 
     try {
         await withRetry(
-            () => transporter.sendMail(mailOptions),
-            `Email to ${toEmail}`
+            () => mail.send(mailOptions),
+            'Order confirmation email'
         );
-        console.log(`Order confirmation sent to ${toEmail}`);
+        console.log('Order confirmation accepted by SMTP');
     } catch (error) {
-        console.error('Failed to send order confirmation email after retries:', error.message);
+        console.error('Order confirmation email failed after retries.');
     }
 }
 
@@ -167,9 +155,9 @@ Thank you for shopping with Unistyles!
  */
 async function sendPasswordResetEmail(user, resetUrl) {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || 'Unistyles <info@unistylescuracao.com>',
         to: user.email,
         subject: 'Reset Your Password - Unistyles',
+        text: 'Reset your password within 15 minutes: ' + resetUrl + '\nIf you did not request this, ignore this email.',
         html: `
 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
     <div style="background: #1A1A1A; color: #C5A55A; padding: 20px; text-align: center;">
@@ -188,7 +176,7 @@ async function sendPasswordResetEmail(user, resetUrl) {
     };
 
     await withRetry(
-        () => transporter.sendMail(mailOptions),
+        () => mail.send(mailOptions),
         'Password reset email'
     );
 }
@@ -198,9 +186,9 @@ async function sendPasswordResetEmail(user, resetUrl) {
  */
 async function sendVerificationEmail(user, verifyUrl) {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || 'Unistyles <info@unistylescuracao.com>',
         to: user.email,
         subject: 'Verify Your Email - Unistyles',
+        text: 'Verify your email within 7 days: ' + verifyUrl,
         html: `
 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
     <div style="background: #1A1A1A; color: #C5A55A; padding: 20px; text-align: center;">
@@ -219,7 +207,7 @@ async function sendVerificationEmail(user, verifyUrl) {
     };
 
     await withRetry(
-        () => transporter.sendMail(mailOptions),
+        () => mail.send(mailOptions),
         'Verification email'
     );
 }
@@ -241,8 +229,8 @@ async function sendWhatsAppNotification(order, items) {
         ? JSON.parse(order.shipping_address)
         : order.shipping_address;
 
-    const trackingLink = (process.env.SITE_URL || process.env.FRONTEND_URL || 'http://localhost:5173')
-        + require('../middleware/orderAccess').privateLink(order);
+    const origin = mail.publicOrigin();
+    const trackingLink = origin ? origin + require('../middleware/orderAccess').privateLink(order) : '';
     // Owner notification message
     const ownerMessage = `🛒 *NUEVO PEDIDO*
 
@@ -296,7 +284,7 @@ ${order.delivery_date ? `\n📅 Fecha: ${order.delivery_date}` : ''}${order.deli
                 const customerMessage = `✅ *Unistyles Curacao*\n\nNos a risibí bo order *#${order.order_number}*.\n\n📦 *Produktonan:*\n${itemsList}\n\n💰 *Total:* XCG ${parseFloat(order.total).toFixed(2)}\n📍 *Entrega na:* ${shippingAddress.street}, ${shippingAddress.city}\n\nDanki pa bo kompra! Nos lo kontaktabo pronto pa konfirmá entrega. 🙏`;
                 await whatsapp.sendTextMessage(customerPhone, customerMessage);
             }
-            if (!order.user_id) {
+            if (trackingLink && !order.user_id) {
                 await whatsapp.sendTextMessage(customerPhone,trackingLink);
             }
         }
@@ -414,7 +402,6 @@ function getWhatsAppLink(customMessage) {
 }
 
 module.exports = {
-    transporter,
     sendOrderConfirmation,
     sendWhatsAppNotification,
     sendOrderStatusUpdate,

@@ -126,6 +126,14 @@ test('local HTTP order and payment flow', async t => {
         };
     }
 
+    await t.test('guest checkout accepts only one email address for a private receipt', async () => {
+        reset();
+        const response = await request('/orders', { ...body, guestEmail: ['one@example.com', 'other@example.com'] });
+        assert.equal(response.status, 400);
+        assert.equal(sales, 0);
+        assert.equal(notifications, 0);
+    });
+
     await t.test('unknown variants and changed amounts roll back before insert', async () => {
         reset();
         assert.equal((await request('/delivery/zones')).data.zones[0].fee, 5);

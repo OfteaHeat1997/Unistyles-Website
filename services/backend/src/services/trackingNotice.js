@@ -1,5 +1,6 @@
 const db=require('../utils/db');
 const whatsapp=require('./whatsapp');
+const mail=require('./mail');
 const {privateLink}=require('../middleware/orderAccess');
 
 const defaults={
@@ -23,18 +24,23 @@ async function notify(order,kind){
     if(!saved.rowCount) return;
     let result='failed';
     try {
-        const link=(process.env.SITE_URL||process.env.FRONTEND_URL)+privateLink(order);
-        if(!link.startsWith('https://')) throw Error('Secure public URL required');
-        const text=(value.messages?.[kind]||defaults[kind])+' '+link;
-        const a=order.shipping_address;
-        const sent=whatsapp.isConfigured() && await whatsapp.sendTextMessage(a.whatsapp||a.phone,text,order.id);
-        if(sent?.wamid) result='whatsapp';
-        else if(process.env.SMTP_USER) {
-            const to=order.guest_email || (await db.query('SELECT email FROM users WHERE id=$1',[order.user_id])).rows[0]?.email;
-            if(to){
-                await require('../utils/notifications').transporter.sendMail({to,from:process.env.EMAIL_FROM||process.env.SMTP_USER,
-                    subject:'UniStyles · '+order.order_number,text});
-                result='email';
+        const origin = mail.publicOrigin();
+        if (!origin?.startsWith('https://')) throw Error('Secure public URL required');
+        const text = (value.messages?.[kind] || defaults[kind]) + ' ' + origin + privateLink(order);
+        const a = order.shipping_address;
+        let sent;
+        if (whatsapp.isConfigured() && (a?.whatsapp || a?.phone)) {
+            try { sent = await whatsapp.sendTextMessage(a.whatsapp || a.phone, text, order.id); }
+            catch { /* Continue with the same verified email channel as order confirmations. */ }
+        }
+        if (sent?.wamid) result = 'whatsapp';
+        else if (await mail.available()) {
+            const to = order.user_id
+                ? (await db.query('SELECT email FROM users WHERE id=$1', [order.user_id])).rows[0]?.email
+                : order.guest_email;
+            if (to) {
+                await mail.send({ to, subject: 'UniStyles · ' + order.order_number, text });
+                result = 'email';
             }
         }
     } catch { result='failed'; }

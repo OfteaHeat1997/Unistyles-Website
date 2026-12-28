@@ -9,6 +9,8 @@ import { getAccountHelpUrl } from '../utils/whatsapp'
 
 function Login() {
   const available = useAccountAvailability('signIn')
+  const canRegister = useAccountAvailability('register')
+  const canRecover = useAccountAvailability('recovery')
   const { chat } = useStoreContact()
   const navigate = useNavigate()
   const location = useLocation()
@@ -84,7 +86,10 @@ function Login() {
           {error && (
             <div role="alert" style={{ background: verify ? '#FFF3E0' : 'var(--error-bg)', color: verify ? '#E65100' : 'var(--error)', padding: '12px', borderRadius: '5px', marginBottom: '20px', fontSize: '14px' }}>
               {error}
-              {verify && (
+              {verify && !canRecover && (
+                <p>Verification emails are temporarily unavailable. <Link to="/contact">Contact us for help</Link>.</p>
+              )}
+              {verify && canRecover && (
                 <button type="button" disabled={busy} onClick={async () => {
                   if (busy) return
                   setResending(true)
@@ -136,7 +141,7 @@ function Login() {
                 <input type="checkbox" disabled={!available || busy || canRetrySession} checked={remember} onChange={e => setRemember(e.target.checked)} />
                 Remember me
               </label>
-              <Link to="/forgot-password" style={{ fontSize: '13px', color: 'var(--muted-gold)' }}>Forgot password?</Link>
+              {canRecover && <Link to="/forgot-password" style={{ fontSize: '13px', color: 'var(--muted-gold)' }}>Forgot password?</Link>}
             </div>
 
             <button
@@ -150,10 +155,15 @@ function Login() {
           </form>
 
           <div style={{ marginTop: '25px', textAlign: 'center' }}>
-            <p style={{ fontSize: '14px', color: 'var(--charcoal)' }}>
+            {canRegister && <p style={{ fontSize: '14px', color: 'var(--charcoal)' }}>
               Don't have an account?{' '}
               <Link to="/register" state={{ from: location.state?.from }} style={{ color: 'var(--muted-gold)', fontWeight: '500' }}>Create one</Link>
-            </p>
+            </p>}
+            {available && (!canRegister || !canRecover) && <p role="status" style={{ fontSize: '14px', lineHeight: 1.5 }}>
+              {!canRegister && !canRecover ? 'New accounts and password resets are temporarily unavailable.'
+                : !canRegister ? 'New accounts are temporarily unavailable.' : 'Password resets are temporarily unavailable.'}
+              {' '}<Link to="/contact">Contact the store</Link> for help.
+            </p>}
           </div>
 
           <div style={{ marginTop: '25px', paddingTop: '25px', borderTop: '1px solid var(--border-light)' }}>

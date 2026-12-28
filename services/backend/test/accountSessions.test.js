@@ -53,6 +53,7 @@ mock('utils/db', {
         return { rows: [ { ...user } ] };
     }
 });
+mock('services/mail', { available: async () => true, publicOrigin: () => 'https://store.example.com' });
 mock('utils/notifications', { sendPasswordResetEmail: async (_, url) => { recovery = new URL(url).searchParams.get('token'); } });
 const auth = require('../src/middleware/auth');
 const app = express().use(express.json())

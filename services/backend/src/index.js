@@ -268,6 +268,8 @@ async function startDispatch() {
            AND to_regprocedure('expand_routes()') IS NOT NULL AS ready`);
     if (!state?.ready) {
         logger.warn('Dispatch jobs paused pending coordinated store setup.');
+        const report = await require('./services/checkoutSchema')(database);
+        logger.warn('Checkout schema review', report);
         return;
     }
     const expandRoutes = () => database.query('SELECT expand_routes()').catch(err => logger.error('Calendar refresh failed', { code: err.code }));

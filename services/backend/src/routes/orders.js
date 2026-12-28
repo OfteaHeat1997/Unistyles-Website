@@ -34,7 +34,7 @@ router.post('/',
         next();
     },
     [
-        body('guestEmail').optional().isEmail(),
+        body('guestEmail').optional().isString().bail().isEmail(),
         body('fulfilment').isIn(['pickup','delivery']),
         body('runId').optional().isInt({min:1}).toInt(),
         body('expectedTotal').isFloat({min:0}).toFloat(),
