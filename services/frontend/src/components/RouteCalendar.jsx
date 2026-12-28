@@ -15,12 +15,12 @@ export function useCalendar(enabled) {
   })
 }
 
-export default function RouteCalendar({calendar, refresh,section}) {
+export default function RouteCalendar({calendar, refresh,section,initialArea}) {
   const cache=useQueryClient()
   const [weekly,setWeekly]=useState(true)
-  const [draw,setDraw]=useState(false)
+  const [draw,setDraw]=useState(!!initialArea && section==='Mapa y zonas')
   const days=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado']
-  const [area,setArea]=useState(section==='Mapa y zonas'?'near':'pickup')
+  const [area,setArea]=useState(initialArea || (section==='Mapa y zonas'?'near':'pickup'))
   const [ring,setRing]=useState(null)
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
@@ -47,7 +47,7 @@ export default function RouteCalendar({calendar, refresh,section}) {
 
   return <details className="calendar" open={!!section}>
     <summary>Organizar horarios y zonas</summary>
-    {calendar.isError && <p role="alert">Calendar unavailable. Please refresh.</p>}
+    {calendar.isError && <p role="alert">No pudimos cargar el calendario. Vuelve a intentarlo.</p>}
     <fieldset disabled={busy}>
       {data && <>
         {section==='Configuración' && <details open>
@@ -121,7 +121,7 @@ export default function RouteCalendar({calendar, refresh,section}) {
           {data?.zones.map(z=><option key={z.slug} value={z.slug}>{z.name}</option>)}
         </select>
       </label>
-      {zone && <details key={area} onToggle={e=>setDraw(e.currentTarget.open)}>
+      {zone && <details key={area} open={draw} onToggle={e=>setDraw(e.currentTarget.open)}>
         <summary>Límites · {boundary.length} puntos</summary>
         <p>Toca el contorno en orden. Guarda solo límites aprobados. Si se cruzan dos zonas se pedirá confirmación.</p>
         {draw && <DeliveryMap key={area} boundary={boundary} onPick={(lat,lng)=>setRing([...boundary,[lat,lng]])}/>}

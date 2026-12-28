@@ -1,3 +1,4 @@
+import {setupTasks} from '../utils/dispatchSetup'
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Navigate,Link} from 'react-router-dom'
@@ -65,6 +66,7 @@ export default function Logistics(){
   const owner=user?.role==='admin', pack=user?.role==='pack', driver=user?.role==='driver'
   const [screen,setScreen]=useState('Inicio')
   const tab=pack?'Preparación':driver?'Reparto':screen
+  const [target,setTarget]=useState(null)
   const [extra,setExtra]=useState(false)
   const [filters,setFilters]=useState({})
   const [page,setPage]=useState(1)
@@ -74,10 +76,13 @@ export default function Logistics(){
   const list=useQuery({queryKey:['logistics',user?.id,user?.role,query.toString()],enabled:owner||pack||driver,
     queryFn:()=>api('orders?'+query),refetchInterval:30000,gcTime:0})
   if(loading) return <p>Cargando…</p>
-  if(!owner&&!pack&&!driver) return <Navigate to="/login" replace/>
+  if(!user) return <Navigate to="/login" state={{from:{pathname:'/admin/delivery'}}} replace/>
+  if(!owner&&!pack&&!driver) return <Navigate to="/" replace/>
+  const tasks=owner && data && !calendar.isError ? setupTasks(data) : []
   const orders=list.data?.orders||[]
   const summary=list.data?.summary
-  function go(to,params={}){
+  function go(to,params={},zone=null){
+    setTarget(zone)
     const group={'Preparación':'prepare',Pickup:'pickup',Incidencias:'incidents',Reparto:'driver'}[to]
     setScreen(to);setExtra(false);setPage(1);setFilters({...group&&{group},...params})
   }
@@ -99,6 +104,15 @@ export default function Logistics(){
       {extra && more.map(k=><button key={k} onClick={()=>go(k)}>{k}</button>)}</nav>}
     {(calendar.isError||list.isError) && <button role="alert" onClick={refresh}>Sin sincronizar · Volver a intentar</button>}
     {owner && list.data?.noCatalog && <p role="alert">Falta conectar el catálogo de productos. Aún no se pueden aceptar compras.</p>}
+    {tab==='Inicio' && tasks.length>0 && <section className="calendar">
+      <h2>Configura el reparto</h2>
+      <p>Revisa las zonas que aún necesitan límites o un horario con cupos.</p>
+      {tasks.map(task=><div key={task.area} className="setup-zone">
+        <strong>{task.name}</strong>
+        {!task.hasMap && <button onClick={()=>go('Mapa y zonas',{},task.area)}>Dibujar límites</button>}
+        {!task.hasSlot && <button onClick={()=>go('Calendario',{},task.area)}>Revisar horarios y cupos</button>}
+      </div>)}
+    </section>}
     {tab==='Inicio'&&summary&&<>
       <button className="btn-shop" onClick={()=>go('Reparto')}>Modo repartidora · {summary.driver}</button>
       <h2>Necesitan atención</h2>
@@ -113,7 +127,7 @@ export default function Logistics(){
     </>}
     {tab==='Calendario'&&<Agenda data={data} go={go}/>}
     {tab==='Configuración'&&<Connections/>}
-    {['Mapa y zonas','Configuración','Pickup','Calendario'].includes(tab)&&<RouteCalendar key={tab} section={tab} calendar={calendar} refresh={refresh}/>}
+    {['Mapa y zonas','Configuración','Pickup','Calendario'].includes(tab)&&<RouteCalendar key={tab} initialArea={target} section={tab} calendar={calendar} refresh={refresh}/>}
     {tab==='Configuración'&&<Team/>}
     {tab==='Rutas'&&<button className="btn-shop" onClick={()=>go('Reparto')}>Modo repartidora</button>}
     {['Rutas','Finanzas'].includes(tab)&&<RouteReport key={tab} mode={tab} refresh={list.dataUpdatedAt} go={go}/>}
