@@ -51,13 +51,13 @@ export default function PaymentCallback() {
     <h1 aria-live="polite">{status === 'error' ? 'Unable to verify payment' : paid ? 'Payment successful' :
       status === 'closed' ? 'Payment closed' : failed ? 'Payment unsuccessful' : 'Checking your payment'}</h1>
     <p>{order?.orderNumber}</p>
-    <p>{paid ? 'Track your order for your delivery date and time.' :
+    <p>{paid ? 'Check your order for pickup or delivery updates.' :
       failed ? 'Check your order before retrying payment.' :
       'Payment has not been confirmed. Check again before placing another order.'}</p>
     <div style={{ display:'grid', gap:12, marginTop:20 }}>
       {!paid && !failed && orderIdPattern.test(orderId) && <button className="btn-outline" onClick={() => setRetry(n => n + 1)}>Check again</button>}
       {order && !order.orderNumber
-        ? <p>Open the private order link we sent you to see delivery details.</p>
+        ? <p>If you received a private order link, open it to check your order. You can also <Link to="/track-order">track the order in your checkout browser</Link> or <Link to="/contact">contact the store</Link>.</p>
         : <Link className="btn-shop" to={order ? '/track-order?order=' + order.orderNumber : '/track-order'}>Track order</Link>}
     </div>
   </section>

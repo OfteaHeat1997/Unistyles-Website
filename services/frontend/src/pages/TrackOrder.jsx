@@ -5,6 +5,7 @@ import { authHeaders, mapLink, paySentoo, whatsapp } from '../utils/delivery'
 import { useState, useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { orderNumberPattern } from '../utils/checkout'
+import { historyLabel, scheduleNote } from '../utils/fulfilmentMessages'
 function TrackOrder() {
   const {chat}=useStoreContact()
   const { state, search, hash } = useLocation()
@@ -106,6 +107,7 @@ function TrackOrder() {
   }
 
   const active = order && !['cancelled', 'delivered'].includes(order.status)
+  const note = scheduleNote(order)
   const retryLabels={proposed:'Pendiente de tu decisión',accepted:'Aceptado',declined:'Rechazado',paid:'Pagado',waived:'Sin cargo'}
   const unpaid = !order?.readOnly && active && ['pending', 'failed', 'pending_delivery'].includes(order.paymentStatus)
   const fromCheckout = state?.orderNumber === order?.orderNumber ? state : null
@@ -118,7 +120,7 @@ function TrackOrder() {
         <div style={{maxWidth:540,margin:'auto'}}>
           {!order && <>
           <h1 style={{fontSize:26}}>Sigue tu pedido</h1>
-          <p>Abre el enlace privado que te enviamos o inicia sesión.</p>
+          <p>Si recibiste un enlace privado, ábrelo. También puedes buscar tu pedido desde el navegador que usaste al comprar o con tu cuenta. <Link to="/contact">Pide ayuda a la tienda</Link>.</p>
           {offline && <p>Sin conexión. Reintentando…</p>}
           <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '10px', marginBottom: '30px' }}>
             <input
@@ -144,7 +146,7 @@ function TrackOrder() {
             <div style={{background:'white',padding:16,borderRadius:18,boxShadow:'0 8px 26px #6543210a'}}>
               {fromCheckout?.warning && <p role="alert">{fromCheckout.warning}</p>}
               <DeliveryProgress order={order} offline={offline}/>
-              {order.readOnly && <Link to="/login">Inicia sesión para ver el código y gestionar tu pedido</Link>}
+              {order.readOnly && <p>Este enlace es de solo lectura. Si compraste con una cuenta, <Link to="/login">inicia sesión con esa cuenta</Link> para gestionar el pedido.</p>}
               <div style={{ display:'grid', gap:12, lineHeight:1.55 }}>
                 <strong>Pago · {{paid:'Confirmado',pending_delivery:'Al recoger',pending:'Pendiente',failed:'Fallido',cancelled:'Cancelado',refunded:'Reembolsado'}[order.paymentStatus]}
                   {order.total != null && ' · XCG ' + order.total.toFixed(2)}</strong>
@@ -160,7 +162,7 @@ function TrackOrder() {
                   </a>}
                 {order.reservedUntil && unpaid && <p>Payment hold until · Reserva hasta {new Date(order.reservedUntil).toLocaleString('en-GB',{timeZone:'America/Curacao'})} (Curaçao)</p>}
                 {active && order.code && <div style={{background:'#edf5f2',padding:14,borderRadius:8}}>
-                  <p>Receipt code · Código de entrega</p>
+                  <p>Receipt code · {order.fulfilment === 'pickup' ? 'Código de recogida' : 'Código de entrega'}</p>
                   <strong style={{letterSpacing:5,fontSize:22}}>{order.code}</strong>
                   <p>Share only when receiving the package. · Compártelo solo al recibir.</p>
                 </div>}
@@ -180,13 +182,12 @@ function TrackOrder() {
                 </section>}
                 {order.status==='processing' && order.stage && <strong>{order.stage==='assigned'?'Assigned to route · En ruta programada':'Prepared · Preparado'}</strong>}
                 <details><summary>Historial del pedido</summary>
-                  {order.history?.map((e,i)=><p key={i}>{new Date(e.recorded_at).toLocaleString('en-GB',{timeZone:'America/Curacao'})} · {states[e.stage||e.status]} · {e.payment==='paid'?'Pagado':'Pago pendiente'} {retryLabels[e.retry_state]} {e.scheduled} {e.slot} {e.appointment?.slice(0,5)}</p>)}
+                  {order.history?.map((e,i)=><p key={i}>{new Date(e.recorded_at).toLocaleString('en-GB',{timeZone:'America/Curacao'})} · {historyLabel(order.fulfilment, e, states)} · {e.payment==='paid'?'Pagado':'Pago pendiente'} {retryLabels[e.retry_state]} {e.scheduled} {e.slot} {e.appointment?.slice(0,5)}</p>)}
                 </details>
-                {order.exception && <p>{{absent:'No encontramos a nadie para recibir.',address:'Necesitamos confirmar tu dirección.',unsafe:'Revisaremos la entrega contigo.',rescheduled:'Cambiamos tu horario.',expired:'Terminó el plazo para pagar.'}[order.exception]}</p>}
-                {active && !order.deliveryDate && <p>Te contactaremos para reprogramar.</p>}
+                {note && <p role="status">{note}</p>}
                 {order.address && !order.driver && <DestinationMap address={order.address} />}
                 {order.address && <a href={mapLink(order.address)} target="_blank" rel="noreferrer">
-                  Ver destino · {order.address.street}, {order.address.area} ↗</a>}
+                  {order.fulfilment === 'pickup' ? 'Ver punto de recogida' : 'Ver destino'} · {order.address.street}, {order.address.area} ↗</a>}
               </div>
             </div>
           )}
