@@ -101,4 +101,4 @@ async function expireReservations() {
     } finally { client.release(); }
 }
 
-module.exports = {restoreStock, validPoint, zoneAt, runs, expireReservations, activeZones, matchingZone, bookableAreas};
+module.exports = {usableBoundary, restoreStock, validPoint, zoneAt, runs, expireReservations, activeZones, matchingZone, bookableAreas};

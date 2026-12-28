@@ -60,6 +60,10 @@ test('rich-text photos are rebuilt from CMS asset keys without HTML or query cre
   assert.equal(pageImage(cms + path + '/photo.webp?width=320', cms), cms + path)
   assert.equal(pageImage(path + '?key=small', cms), cms + path)
   assert.equal(pageImage(path), path)
+  // Directus Add/Edit Image can append the original extension to the UUID.
+  assert.equal(pageImage(cms + path + '.png', cms), cms + path)
+  assert.equal(pageImage(path + '.JPG?fit=cover', cms), cms + path)
+  assert.equal(pageImage(path + '.html', cms), null)
   for (const src of ['https://outside.test'+path, cms+'.external.test'+path, 'data:image/png;base64,test', '//evil'+path, path+'x', '/assets/name.png', null]) {
     assert.equal(pageImage(src,cms), null)
   }

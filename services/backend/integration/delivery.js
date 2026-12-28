@@ -94,6 +94,9 @@ test('checkout, scheduling, payment and delivery', async t => {
         const q=await request('/delivery/quote',{}, {});
         assert.equal(q.coordinatePickup,true);
         assert.equal(q.homeDeliveryAvailable,false);
+        const settings=await request('/admin/calendar',owner);
+        assert.equal(settings.zones.find(z=>z.slug==='near').hasMap,false);
+        assert.equal(settings.zones.find(z=>z.slug==='bandabou').hasMap,false);
         const rates=await request('/delivery/zones');
         assert.equal(rates.homeDeliveryAvailable,false);
         assert.ok(rates.zones.every(z => z.bookable===false && !('polygon' in z)));
@@ -116,6 +119,8 @@ test('checkout, scheduling, payment and delivery', async t => {
     }
     const calendar=(await request('/admin/calendar',owner)).runs;
     await t.test('shipping availability requires an active boundary and a future run with capacity',async()=>{
+        const settings=await request('/admin/calendar',owner);
+        assert.equal(settings.zones.find(z=>z.slug==='near').hasMap,true);
         const rates=await request('/delivery/zones');
         assert.equal(rates.homeDeliveryAvailable,true);
         assert.deepEqual(rates.zones.filter(z=>z.bookable).map(z=>z.slug), ['near','far']);
@@ -275,6 +280,8 @@ test('checkout, scheduling, payment and delivery', async t => {
     await t.test('Sentoo disabled, then simulated concurrent starts, retry and duplicate webhook', async () => {
         const body = checkout('Suaz','sentoo',100);
         sentoo.isConfigured = () => false;
+        assert.equal((await request('/admin/connections',owner)).sentooStatus,'credentials');
+        assert.equal((await request('/payments/options')).sentoo,false);
         await request('/orders', {}, body, 503);
         sentoo.isConfigured = () => true;
         let calls = 0;

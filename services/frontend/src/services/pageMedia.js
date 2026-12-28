@@ -7,6 +7,6 @@ export function pageImage(src, base = '') {
   const prefix = base.replace(/\/$/, '')
   let path = src
   if (prefix && path.startsWith(prefix + '/assets/')) path = path.slice(prefix.length)
-  const match = /^\/assets\/([0-9a-f-]{36})(?:[/?#]|$)/i.exec(path)
+  const match = /^\/assets\/([0-9a-f-]{36})(?:\.(?:png|jpe?g|webp|gif|avif))?(?:[/?#]|$)/i.exec(path)
   return match ? fileURL(match[1], prefix) : null
 }

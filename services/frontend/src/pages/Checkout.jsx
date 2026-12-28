@@ -15,6 +15,11 @@ import { getToken } from '../utils/session'
 import { cartSignature, checkoutLines, checkoutRequest, confirmedOrder, fulfilmentQuote, orderIdPattern } from '../utils/checkout'
 import { homeDeliveryOpen, zoneClosed } from '../utils/deliveryAvailability'
 
+function HoldNotice({method}) {
+  if (method === 'cod') return null
+  return <p role="status">Items are held for up to 30 minutes while payment is pending. <span lang="es">Reservamos tus artículos hasta 30 minutos mientras se confirma el pago.</span></p>
+}
+
 const attemptKey = 'unistyles.checkout.pending'
 function checkoutKey() {
   const prior = sessionStorage.getItem(attemptKey)
@@ -454,7 +459,6 @@ function Checkout() {
                     {run && <div style={{background:'var(--cream-bg)',padding:14}}>
                       <strong>{run.pickup_point || formData.address}</strong>
                       {!coordinatePickup && <p>Request subject to store confirmation. Booking closes · Cierre {run.cutoff}</p>}
-                      <p>Online payment hold · Reserva de pago de hasta 30 min.</p>
                     </div>}
                     {!coordinatePickup && !windows.length && quote && (pickup || lat || quote.error) && <>
                       <button type="button" className="btn-outline" onClick={()=>{ delivery.refetch(); setRefresh(n=>n+1) }}>Refresh times</button>
@@ -531,6 +535,7 @@ function Checkout() {
                   </div>
 
                   <div style={{ marginTop: '25px' }}>
+                    <HoldNotice method={formData.paymentMethod}/>
                     <label htmlFor="checkout-notes" style={{ display: 'block', marginBottom: '8px', fontWeight: '500', fontSize: '13px' }}>Order Notes (optional)</label>
                     <textarea id="checkout-notes" name="notes" value={formData.notes} onChange={handleChange}
                       style={{ width: '100%', padding: '12px', border: '1px solid var(--border)', borderRadius: '5px', fontSize: '14px', minHeight: '80px' }}
@@ -573,6 +578,7 @@ function Checkout() {
                         ? 'Order via WhatsApp'
                         : formData.paymentMethod === 'cod' ? 'Cash at pickup' : PAYMENT_METHODS.find(m => m.id === formData.paymentMethod)?.name}
                     </p>
+                    <HoldNotice method={formData.paymentMethod}/>
                   </div>
 
                   <div style={{ display: 'flex', gap: '15px', marginTop: '30px' }}>
