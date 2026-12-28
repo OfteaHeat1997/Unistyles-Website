@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useReducedMotion } from 'framer-motion'
 import { Link } from 'react-router-dom'
+import { studio } from '../services/homeContent'
 import ProductImage from './ProductImage'
 
-function NewReleasesCarousel({ products, title }) {
+function NewReleasesCarousel({ products, title, edit }) {
   const reducedMotion = useReducedMotion()
   const [currentIndex, setCurrentIndex] = useState(0)
-  const [paused, setPaused] = useState(() => !!reducedMotion)
+  const [paused, setPaused] = useState(() => !!reducedMotion || (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-us-studio')))
   const [hovering, setHovering] = useState(false)
   const totalItems = products?.length || 0
 
@@ -90,7 +91,7 @@ function NewReleasesCarousel({ products, title }) {
       style={{background: 'var(--off-white)', padding: '60px 0', overflow: 'hidden'}}>
       {/* Header */}
       <div style={{textAlign: 'center', marginBottom: '50px'}}>
-        <h2 style={{
+        <h2 {...edit} style={{
           fontFamily: 'var(--font-body)',
           fontSize: '14px',
           fontWeight: '600',
@@ -117,6 +118,7 @@ function NewReleasesCarousel({ products, title }) {
           return (
             <Link
               to={item.link}
+              {...studio('products', item.id, 'name', 'image', 'price', 'badge')}
               key={item.id}
               className={'release-card' + (isCenter ? ' current' : '')}
               aria-label={item.name}

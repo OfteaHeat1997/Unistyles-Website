@@ -1,4 +1,4 @@
-import { BRANDS, CATEGORIES } from '../config'
+import { BRANDS, CATEGORIES } from '../config.js'
 
 // Only link to categories with a route in the storefront. An empty response
 // also covers a failed CMS request. A non-empty list can hide every category.
@@ -17,7 +17,7 @@ export function storeCategories(categories) {
     const group = ['bras', 'panties', 'shapewear'].includes(slug)
       ? 'Lingerie' : slug === 'accesorios' ? 'Accessories' : 'Beauty'
     links.set(slug, {
-      recordId: entry.id, slug, group, link: '/' + slug, name: menuLabels[slug] || entry.name,
+      recordId: entry.id, slug, group, link: '/' + slug, name: (entry.id != null && entry.name?.trim()) || menuLabels[slug] || entry.name,
       image: entry.image, legacyImage: fallback.image
     })
   }
@@ -31,10 +31,16 @@ export function storeBrands(brands) {
   for (const entry of brands?.length ? brands : BRANDS) {
     if (!entry || entry.featured === false) continue
     const brand = BRANDS.find(b => b.id === brandKey(entry.slug) || b.id === brandKey(entry.name))
-    if (!brand || links.has(brand.id)) continue
-    links.set(brand.id, {
-      ...brand, recordId: entry.slug ? entry.id : undefined, image: entry.logo, legacyImage: '/images/brand-' + brand.id + '.png',
-      link: '/brand/' + brand.id
+    // Brand pages resolve slugs dynamically. New featured brands don't need a config edit.
+    const live = typeof entry.slug === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(entry.slug)
+    const id = brand?.id || (live && entry.slug)
+    if (!id || links.has(id) || (!brand && !entry.name?.trim())) continue
+    const name = entry.name?.trim() || brand.name
+    links.set(id, {
+      ...brand, id, name, category: brand?.category || name,
+      recordId: live ? entry.id : undefined, image: entry.logo,
+      legacyImage: brand ? '/images/brand-' + brand.id + '.png' : undefined,
+      link: '/brand/' + (live ? entry.slug : id)
     })
   }
   return [...links.values()]

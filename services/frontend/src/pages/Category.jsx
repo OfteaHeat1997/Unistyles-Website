@@ -208,6 +208,7 @@ function CategoryListing({ category }) {
       </nav>
 
       <h1 className="collection-heading">{data.title}</h1>
+      {data.description && <p className="collection-description" style={{ maxWidth: 720, margin: '0 auto 24px', textAlign: 'center', padding: '0 20px' }}>{data.description}</p>}
       {!isBras && <details className="collection-help">
         <summary>Find your fit</summary>
         <p>Check the size on a similar garment and compare it with the sizes on the product page.

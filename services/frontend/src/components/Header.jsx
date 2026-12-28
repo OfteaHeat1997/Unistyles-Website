@@ -138,7 +138,7 @@ function Header() {
                         <h4>Explore</h4>
                         <ul><MenuLinks links={extras} /></ul>
                       </div>}
-                      {name === 'Lingerie' ? (
+                      {name === 'Lingerie' ? (promotion?.enabled !== false &&
                         <div className="mega-col mega-featured">
                           <Link className="mega-brand-card" to={promotion?.buttonLink || '/brand/leonisa'}>
                             <ProductImage src={promotion?.menuImage} artworkFallback="/images/LEONISA_HD_07.jpg" alt="" loading="lazy" />
@@ -155,7 +155,7 @@ function Header() {
                   </div>
                 </li>
               ))}
-              {accessories && <li><NavLink to={accessories.link}>Accessories</NavLink></li>}
+              {accessories && <li><NavLink to={accessories.link}>{accessories.name}</NavLink></li>}
               <li><NavLink to="/about">About</NavLink></li>
             </ul>
           </nav>
