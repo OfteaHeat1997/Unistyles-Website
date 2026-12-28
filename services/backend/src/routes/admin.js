@@ -155,6 +155,10 @@ router.delete('/users/:id', authenticate, requireAdmin, asyncHandler(async (req,
 const staff=require('../services/staff');
 staff.register(router,authenticate,requireAdmin);
 router.put('/orders/:id/payment-link',authenticate,requireAdmin,require('./payments').startFromPanel);
+router.get('/connections/mail',authenticate,requireAdmin,asyncHandler(async(req,res)=>{
+    const report = await require('../services/mailStatus').diagnose();
+    res.set('Cache-Control','private, no-store').json(report);
+}));
 router.get('/connections',authenticate,requireAdmin,asyncHandler(async(req,res)=>{
     const wa=require('../services/whatsapp');
     const sentoo=require('../services/sentoo');

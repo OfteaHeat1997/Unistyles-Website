@@ -70,6 +70,15 @@ test('checkout, scheduling, payment and delivery', async t => {
         if (!text.startsWith('{')) return {};
         return { ...JSON.parse(text), cookie: res.headers.get('set-cookie')?.split(';')[0] };
     }
+    await t.test('mail diagnostics only run for the owner', async t => {
+        const result = { smtp:'configuration', mx:'missing', spf:'missing', dmarc:'missing' };
+        const check = t.mock.method(require('../src/services/mailStatus'), 'diagnose', async () => result);
+        await request('/admin/connections/mail', customer, undefined, 403);
+        assert.equal(check.mock.callCount(), 0);
+        const status = await request('/admin/connections/mail', owner);
+        assert.equal(status.smtp, result.smtp);
+        assert.equal(check.mock.callCount(), 1);
+    });
     async function verify(id){
         const {rows:[item]}=await db.query('SELECT id FROM order_items WHERE order_id=$1',[id]);
         await request('/admin/orders/'+id,owner,{status:'processing',stage:'prepared'},409);

@@ -1,3 +1,4 @@
+import MailCheck from './MailCheck'
 import {useQuery} from '@tanstack/react-query'
 import {useState} from 'react'
 import {authHeaders,whatsapp} from '../utils/delivery'
@@ -33,6 +34,7 @@ export default function Connections(){
       <p><strong>WhatsApp</strong> · {!state.whatsapp?'Envío manual':state.signed?'API y verificación configuradas':'Falta verificar los avisos de entrega'}</p>
       <p><strong>Seguimiento</strong> · {state.gps?'Disponible durante una entrega':'No habilitado en este servidor'}</p>
     </>}
+    <MailCheck/>
     <div className="actions"><a href={'tel:'+phone}>Llamar {phone}</a>
       <a target="_blank" rel="noreferrer" href={whatsapp('Hola, UniStyles.',chat)}>WhatsApp +{chat}</a></div>
     <button disabled={isFetching} onClick={()=>refetch()}>Actualizar</button>

@@ -79,3 +79,12 @@ Completar con la encargada el perímetro real de cada zona, los días disponible
 | Recogida en Kaya Rakeliou 60, Schelpwijk | 0 | Siempre gratuita | Coordinar con la tienda |
 
 No habilitar una ruta inexistente. En la web, una recogida sin fecha figura como pendiente de coordinación y una recogida preparada se distingue del despacho a domicilio.
+
+## Comprobar el correo con Zoho
+
+En Mis entregas → Más → Configuración, pulsa **Comprobar correo**. Solo la administradora puede acceder. El botón consulta los registros públicos de unistylescuracao.com y verifica la conexión SMTP del servidor sin enviar mensajes. El resultado SMTP puede reutilizarse durante dos minutos si fue positivo y durante treinta segundos si falló. El botón no cambia ninguna cuenta.
+
+- **Pendiente** indica que la consulta no encontró ese tipo de registro. **No pudimos comprobarlo** indica un problema de consulta. No añadas un registro solo por un error de conexión.
+- Un registro detectado no acredita que el proveedor sea Zoho. Confirma la propiedad en Domains → General y los valores en Email Configuration. Verifica DKIM con el selector de la cuenta. Nunca dupliques SPF.
+- Comprueba que el buzón recibe y responde antes de configurar la tienda. Usa el servidor y puerto que indique Zoho para el plan y región del buzón. Guarda la contraseña de aplicación únicamente en los secretos del backend.
+- Empieza con un remitente autorizado en EMAIL_FROM. Omite las variables opcionales de alias hasta confirmar permiso de envío. Verifica por separado la recuperación, el pedido y los avisos en una dirección de prueba autorizada. Comprueba los avisos automáticos en la configuración del panel y en DELIVERY_MESSAGES. No compartas enlaces privados en las capturas.
