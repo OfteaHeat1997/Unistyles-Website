@@ -109,7 +109,7 @@ export const PAYMENT_METHODS = [
   {
     id: 'sentoo',
     name: 'Sentoo',
-    description: 'Paga con banco, Visa/Mastercard, o iDEAL',
+    description: 'Elige un método de pago disponible en Sentoo',
     icon: 'fa-credit-card',
     enabled: true
   },

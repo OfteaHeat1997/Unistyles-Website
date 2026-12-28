@@ -163,7 +163,8 @@ router.get('/connections',authenticate,requireAdmin,asyncHandler(async(req,res)=
     const cache=await require('../utils/redis').ping().catch(()=>null);
     res.set('Cache-Control','no-store').json({
         ...dbState,hasProducts,
-        payments:!sentoo.isConfigured()?'off':process.env.SENTOO_SANDBOX==='false'?'live':'sandbox',
+        payments:sentoo.isCheckoutReady()?sentoo.checkoutStatus():'off',
+        sentooStatus:sentoo.checkoutStatus(),
         whatsapp:wa.isConfigured(),signed:!!(process.env.WHATSAPP_APP_SECRET&&process.env.WHATSAPP_VERIFY_TOKEN),
         gps:require('../services/tracking').enabled()&&cache==='PONG',
         auto:process.env.DELIVERY_MESSAGES==='true'
@@ -312,7 +313,7 @@ router.get('/stats', authenticate, requireAdmin, asyncHandler(async (req, res) =
     });
 }));
 
-const { runs, validPoint } = require('../services/fulfilment');
+const { runs, validPoint, usableBoundary } = require('../services/fulfilment');
 
 router.get('/calendar', authenticate, requireAdmin, asyncHandler(async (req,res) => {
     const zones = await db.query("SELECT slug,name,polygon,fee,free_enabled,is_active,route_cutoff FROM delivery_zones WHERE slug IN ('near','far','bandabou') OR slug LIKE 'custom-%' ORDER BY sort_order");
@@ -321,7 +322,7 @@ router.get('/calendar', authenticate, requireAdmin, asyncHandler(async (req,res)
     const holidays=(await db.query('SELECT day::text FROM service_holidays ORDER BY day')).rows.map(h=>h.day);
     const weekly=(await db.query('SELECT * FROM weekly_routes ORDER BY weekday,window_label')).rows;
     res.json({sentoo:require('../services/sentoo').isCheckoutReady(),sandbox:process.env.SENTOO_SANDBOX!=='false',tracking:{seconds:20,retry:0,auto:false,...values.tracking,messages:{...require('../services/trackingNotice').defaults,...values.tracking?.messages}},
-        live:require('../services/tracking').enabled(),automatic:process.env.DELIVERY_MESSAGES==='true',messaging:require('../services/whatsapp').isConfigured(),runs:await runs(true),zones:zones.rows,weekly,holidays,
+        live:require('../services/tracking').enabled(),automatic:process.env.DELIVERY_MESSAGES==='true',messaging:require('../services/whatsapp').isConfigured(),runs:await runs(true),zones:zones.rows.map(z=>({...z,hasMap:usableBoundary(z.polygon)})),weekly,holidays,
         policy:{...values.dispatch_policy,threshold:values.free_delivery_threshold}});
 
 }));

@@ -24,15 +24,15 @@ const PAY_BASE = config.sandbox
  * Check if Sentoo is configured
  */
 function isConfigured() {
-    return !!(config.secret && config.merchantId);
+    return !!(config.secret?.trim() && config.merchantId?.trim());
+}
+
+function checkoutStatus() {
+    return require('./sentooStatus')(config, process.env, module.exports.isConfigured());
 }
 
 function isCheckoutReady() {
-    if (!module.exports.isConfigured()) return false;
-    try {
-        const site = new URL(process.env.SITE_URL || process.env.FRONTEND_URL || (process.env.NODE_ENV !== 'production' ? 'http://localhost:5173' : ''));
-        return process.env.NODE_ENV !== 'production' || (!config.sandbox && site.protocol === 'https:');
-    } catch { return false; }
+    return ['live', 'sandbox'].includes(checkoutStatus());
 }
 
 /**
@@ -169,6 +169,7 @@ async function cancelTransaction(transactionId) {
 module.exports = {
     isConfigured,
     isCheckoutReady,
+    checkoutStatus,
     createTransaction,
     fetchStatus,
     cancelTransaction,

@@ -49,7 +49,7 @@
 .progress-card .leaflet-container {background:#d6e8ed}
 
 .logistics .setup-zone {display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid #e6dbcf;padding:12px 0}
-.logistics .setup-zone strong {flex:1 0 145px}
+.logistics .setup-zone > div {flex:1 0 145px}
 .logistics .setup-zone button {min-height:44px;margin:0}
 @media (max-width:560px) {
   .logistics .setup-zone > * {width:100%}

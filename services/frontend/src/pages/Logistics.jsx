@@ -108,7 +108,7 @@ export default function Logistics(){
       <h2>Configura el reparto</h2>
       <p>Revisa las zonas que aún necesitan límites o un horario con cupos.</p>
       {tasks.map(task=><div key={task.area} className="setup-zone">
-        <strong>{task.name}</strong>
+        <div><strong>{task.name}</strong>{task.message && <div>{task.message}</div>}</div>
         {!task.hasMap && <button onClick={()=>go('Mapa y zonas',{},task.area)}>Dibujar límites</button>}
         {!task.hasSlot && <button onClick={()=>go('Calendario',{},task.area)}>Revisar horarios y cupos</button>}
       </div>)}

@@ -34,7 +34,7 @@ export const DELIVERY_FALLBACK_THRESHOLD = 100
 // Payment Methods
 export const PAYMENT_METHODS = [
   { id: 'cod', name: 'Cash on Delivery', icon: 'money-bill-wave', description: 'Pay cash when your order arrives', iconClass: 'cod', enabled: true },
-  { id: 'sentoo', name: 'Sentoo', icon: 'credit-card', description: 'Pay by bank, Visa/Mastercard, or iDEAL', iconClass: 'sentoo', enabled: true },
+  { id: 'sentoo', name: 'Sentoo', icon: 'credit-card', description: 'Choose an available payment method on Sentoo', iconClass: 'sentoo', enabled: true },
   { id: 'bank_transfer', name: 'Bank Transfer', icon: 'university', description: 'Request account details via WhatsApp after ordering', iconClass: 'bank', enabled: true }
 ]
 
