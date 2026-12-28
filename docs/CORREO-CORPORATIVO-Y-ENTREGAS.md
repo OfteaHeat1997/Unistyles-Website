@@ -17,6 +17,8 @@ Conservar Cloudflare como DNS. El [reenvío básico del registrador](https://www
 
 Para la web se propone [Resend](https://resend.com/pricing). El plan gratuito ofrece 3.000 mensajes mensuales y 100 diarios. El Pro cuesta 20 USD por mes para 50.000 mensuales, antes de excedentes. Dynadot Pro más Resend Free suman 30 USD al año. Dynadot Pro más 12 meses de Resend Pro suman 270 USD. Workspace con dos operadores y compromiso anual más Resend Free suma 168 USD al año. No incluyen el dominio, el servidor ni otros servicios existentes. Revisar consumo al superar el 70 % de la cuota diaria o mensual. Ejemplo conservador de 5 envíos por pedido más 10 correos de cuentas al día, con 18 pedidos se llega a 100. No activar pagos automáticos de excedentes sin autorización.
 
+El precio público de Dynadot en dólares es una referencia. La misma página mostró **30,34 EUR al año** en la sesión del navegador local. Antes de decidir, confirmar la moneda de facturación y el precio final al renovar en la cuenta de la empresa. En la revisión del sitio del registrador se ofreció iniciar sesión. No se consultaron productos privados ni se introdujeron credenciales.
+
 ## Quién recibe los mensajes
 
 | Dirección en unistylescuracao.com | Responsable y suplente | Función |
