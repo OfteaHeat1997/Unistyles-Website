@@ -1,3 +1,4 @@
+import { catalogUrl } from './catalogUrl.js'
 import { fileURL, inOrder, selection, promoFrom, slidesFrom } from './homeContent.js'
 import { galleryViews } from '../utils/braGallery'
 
@@ -27,7 +28,7 @@ async function parseJsonResponse(response) {
 }
 
 function buildUrl(path, params = {}) {
-  const url = new URL(`/items${path}`, DIRECTUS_URL || window.location.origin);
+  const url = catalogUrl(path, DIRECTUS_URL, window.location.origin);
   Object.entries(params).forEach(([key, value]) => {
     if (value === undefined || value === null) return;
     if (Array.isArray(value)) {

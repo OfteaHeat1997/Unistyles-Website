@@ -74,3 +74,16 @@ test('FAQ photos stay with their own answer and an image alone never replaces de
   assert.deepEqual(faqEntries([heading,image]),[])
   assert.deepEqual(faqEntries([heading,{type:'paragraph',text:'Answer'},image]),[{question:'Question',answers:['Answer',image]}])
 })
+
+import { catalogUrl } from '../src/services/catalogUrl.js'
+test('only numbered UniStyles previews use the read-only public catalog gateway', () => {
+  const cms = 'https://cms.unistylescuracao.com'
+  const preview = 'https://3.unistylescuracao.com'
+  assert.equal(catalogUrl('/brands',cms,preview).href, preview+'/store-catalog/brands')
+  for (const host of ['https://unistylescuracao.com', 'https://www.unistylescuracao.com',
+    preview+'.invalid', 'https://3xunistylescuracao.com', 'http://localhost:5173']) {
+    assert.equal(catalogUrl('/brands',cms,host).href, cms+'/items/brands')
+  }
+  assert.equal(catalogUrl('/pages','',preview).href, preview+'/items/pages')
+  assert.equal(catalogUrl('/products/20','https://other.example',preview).href, 'https://other.example/items/products/20')
+})
