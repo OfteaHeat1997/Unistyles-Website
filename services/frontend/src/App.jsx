@@ -4,6 +4,7 @@ import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
 import ErrorBoundary from './components/ErrorBoundary'
 import Home from './pages/Home'
+import { useHomepage } from './hooks/useProducts'
 import './storefront.css'
 const AccountLink = lazy(() => import('./pages/AccountLink'))
 
@@ -52,9 +53,12 @@ function FragranceRedirect() {
 
 function StoreMessages() {
   const { pathname } = useLocation()
+  const { data: homepage } = useHomepage()
+  const homeTitle = homepage?.seoTitle?.trim()
   const [message, setMessage] = useState('')
   useEffect(() => {
     const title = () => {
+      if (pathname === '/' && homeTitle) { document.title = homeTitle; return }
       const heading = document.querySelector('main h1, .collection-heading, h1')?.textContent?.trim()
       const route = pathname.split('/').filter(Boolean).join(' · ').replace(/-/g, ' ')
       const label = pathname === '/' ? 'Colombian Beauty in Curaçao' : heading || route
@@ -64,7 +68,7 @@ function StoreMessages() {
     const observer = new MutationObserver(title)
     observer.observe(document.getElementById('root'), { childList: true, subtree: true, characterData: true })
     return () => observer.disconnect()
-  }, [pathname])
+  }, [pathname, homeTitle])
   useEffect(() => {
     const onError = e => setMessage(e.detail)
     window.addEventListener('cart-error', onError)

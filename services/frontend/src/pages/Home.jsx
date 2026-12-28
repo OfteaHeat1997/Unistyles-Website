@@ -68,15 +68,10 @@ function Home() {
   const displayCategories = pinned.length ? storeCategories(pinned) : menuCategories
   useEffect(() => {
     const meta = document.querySelector('meta[name="description"]')
-    const title = document.title
     const description = meta?.content
-    if (homepageData?.seoTitle) document.title = homepageData.seoTitle
     if (meta && homepageData?.seoDescription) meta.content = homepageData.seoDescription
-    return () => {
-      document.title = title
-      if (meta) meta.content = description
-    }
-  }, [homepageData?.seoTitle, homepageData?.seoDescription])
+    return () => { if (meta) meta.content = description }
+  }, [homepageData?.seoDescription])
   const displayBrands = storeBrands(brands)
   const newArrivals = availableProducts(homepageData?.newArrivals)
   const featured = availableProducts(homepageData?.featuredProducts)

@@ -37,6 +37,9 @@ function buildUrl(path, params = {}) {
   return url.toString();
 }
 
+// The store calls this page /perfume; the CMS category is still named colonias.
+const cmsCategory = slug => slug === 'perfume' ? 'colonias' : slug;
+
 function assetUrl(fileRef) {
   if (!fileRef) return null;
   // Directus returns either a UUID string or an expanded file object.
@@ -166,7 +169,7 @@ export async function fetchProducts(options = {}) {
       params['filter[_or][' + i + '][' + field + '][_icontains]'] = search;
     }
   }
-  if (category) params['filter[category_id][slug][_eq]'] = category === 'perfume' ? 'colonias' : category;
+  if (category) params['filter[category_id][slug][_eq]'] = cmsCategory(category);
   if (brand) params['filter[brand_id][slug][_eq]'] = brand;
   if (featured !== undefined) params['filter[featured][_eq]'] = featured;
 
@@ -245,7 +248,7 @@ export async function fetchCategory(slug) {
   try {
     const res = await fetch(buildUrl('/categories', {
       fields: '*',
-      'filter[slug][_eq]': slug,
+      'filter[slug][_eq]': cmsCategory(slug),
       limit: 1,
     }));
     if (!res.ok) throw new Error(`Failed to fetch category: ${res.status}`);
