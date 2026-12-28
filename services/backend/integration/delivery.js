@@ -26,7 +26,7 @@ test('checkout, scheduling, payment and delivery', async t => {
         notify[fn] = async () => {};
     const app = express();
     app.use(express.json());
-    for (const route of ['orders','delivery','payments','admin'])
+    for (const route of ['orders','delivery','payments','admin','reviews'])
         app.use('/' + route, require('../src/routes/' + route));
     app.use(require('../src/middleware/errorHandler').errorHandler);
     const server = app.listen(0, '127.0.0.1');
@@ -93,6 +93,10 @@ test('checkout, scheduling, payment and delivery', async t => {
         } finally {client.release();}
         const q=await request('/delivery/quote',{}, {});
         assert.equal(q.coordinatePickup,true);
+        assert.equal(q.homeDeliveryAvailable,false);
+        const rates=await request('/delivery/zones');
+        assert.equal(rates.homeDeliveryAvailable,false);
+        assert.ok(rates.zones.every(z => z.bookable===false && !('polygon' in z)));
         const body={checkoutKey:randomUUID(),fulfilment:'pickup',coordinatePickup:true,
             shippingAddress:{name:'Test',phone:'1234567',street:'test',area:'Pickup',city:'Pickup'},
             items:[{productId:1,quantity:1}],expectedTotal:100,paymentMethod:'cod'};
@@ -111,6 +115,15 @@ test('checkout, scheduling, payment and delivery', async t => {
         }
     }
     const calendar=(await request('/admin/calendar',owner)).runs;
+    await t.test('shipping availability requires an active boundary and a future run with capacity',async()=>{
+        const rates=await request('/delivery/zones');
+        assert.equal(rates.homeDeliveryAvailable,true);
+        assert.deepEqual(rates.zones.filter(z=>z.bookable).map(z=>z.slug), ['near','far']);
+        const quote=await request('/delivery/quote',{}, {lat:12.15,lng:-69.06});
+        assert.equal(quote.homeDeliveryAvailable,true);
+        assert.equal(quote.zone.slug,'near');
+        assert.ok(!('polygon' in quote.zone));
+    });
     function checkout(area, paymentMethod, expectedTotal, couponCode) {
         const route=area==='Pickup'?'pickup':area==='Santa María'?'near':'far';
         return {checkoutKey:randomUUID(),fulfilment:route==='pickup'?'pickup':'delivery',runId:calendar.find(r=>r.area===route).id,
@@ -419,5 +432,89 @@ test('checkout, scheduling, payment and delivery', async t => {
         const view=await request('/orders/track/'+sale.order.orderNumber,{'X-Receipt':receipt});
         assert.ok(view.readOnly && !view.code);
         await request('/orders/'+sale.order.id+'/cancel',{cookie:view.cookie},{},403);
+    });
+
+    await t.test('review migration refuses legacy rows, ongoing writes and incompatible relationships', async () => {
+        const repair = require('../src/migrateReviews');
+        const client = await db.getClient();
+        const blocker = await db.getClient();
+        try {
+            assert.equal(await repair(client), 'empty-uuid');
+            await request('/reviews/product/1', {}, undefined, 503);
+            await client.query('INSERT INTO reviews (product_id, rating) VALUES ($1, 4)', [randomUUID()]);
+            assert.equal(await repair(client, {apply:true}), 'not-empty');
+            assert.equal((await client.query('SELECT 1 FROM reviews')).rowCount,1);
+            await client.query('DELETE FROM reviews');
+            await client.query('ALTER TABLE reviews ADD CONSTRAINT fixture_fk FOREIGN KEY(product_id) REFERENCES orders(id)');
+            assert.equal(await repair(client, {apply:true}), 'incompatible');
+            await client.query('ALTER TABLE reviews DROP CONSTRAINT fixture_fk');
+            await client.query('CREATE TABLE directus_relations (many_collection text, many_field text, one_collection text, one_field text)');
+            await client.query("INSERT INTO directus_relations VALUES ('reviews','product_id')");
+            assert.equal(await repair(client, {apply:true}), 'cms-relation');
+            await client.query('DELETE FROM directus_relations');
+            await client.query("INSERT INTO directus_relations (one_collection,one_field) VALUES ('reviews','product_id')");
+            assert.equal(await repair(client, {apply:true}), 'cms-relation');
+            await client.query('DELETE FROM directus_relations');
+            await client.query('CREATE TABLE directus_fields (collection text, field text, special text, interface text)');
+            await client.query("INSERT INTO directus_fields VALUES ('reviews','product_id','m2o','select-dropdown-m2o')");
+            assert.equal(await repair(client, {apply:true}), 'cms-field');
+            await client.query('DELETE FROM directus_fields');
+            await blocker.query('BEGIN');
+            await blocker.query('LOCK TABLE directus_fields IN ROW EXCLUSIVE MODE');
+            await assert.rejects(repair(client, {apply:true}), {code:'55P03'});
+            await blocker.query('ROLLBACK');
+            await blocker.query('BEGIN');
+            await blocker.query("SELECT pg_advisory_xact_lock(hashtext('unistyles.delivery.v5'))");
+            await assert.rejects(repair(client, {apply:true}), /schema-busy/);
+            await blocker.query('ROLLBACK');
+            await blocker.query('BEGIN');
+            await blocker.query('LOCK TABLE reviews IN ROW EXCLUSIVE MODE');
+            await assert.rejects(repair(client, {apply:true}), {code:'55P03'});
+            await blocker.query('ROLLBACK');
+            assert.equal(await repair(client), 'empty-uuid');
+            // Index name conflict must roll back the preceding ALTER.
+            await client.query('CREATE INDEX idx_reviews_one_per_user ON reviews(title)');
+            await assert.rejects(repair(client, {apply:true}), {code:'42P07'});
+            assert.equal(await repair(client), 'empty-uuid');
+            await client.query('DROP INDEX idx_reviews_one_per_user');
+            assert.equal(await repair(client, {apply:true}), 'converted-empty-table');
+            assert.equal(await repair(client, {apply:true}), 'already-integer');
+        } finally {
+            await blocker.query('ROLLBACK');
+            blocker.release();
+            client.release();
+        }
+    });
+
+    await t.test('reviews use the signed-in customer and the delivered product, and reject concurrent duplicates', async () => {
+        const path='/reviews/product/1';
+        assert.equal((await request(path)).summary.totalReviews,0);
+        const body={productId:1, rating:5, title:'Test', comment:'Synthetic'};
+        await request('/reviews',{},body,401);
+        await request('/reviews',customer,{...body,productId:999},404);
+        await request('/reviews',customer,{...body,rating:6},400);
+        await request('/reviews',customer,{...body,productId:[1]},400);
+        const customerId=require('jsonwebtoken').decode(customer.Authorization.slice(7)).id;
+        const {rows:[purchase]}=await db.query(`INSERT INTO orders
+            (user_id,payment_method,subtotal,total,shipping_address,status,payment_status)
+            VALUES ($1,'cod',100,100,'{}','delivered','paid') RETURNING id`,[customerId]);
+        await db.query("INSERT INTO order_items (order_id,product_id,product_sku,product_name,quantity,price) VALUES ($1,1,'TEST-1','Test',1,100)",[purchase.id]);
+        await request('/reviews',owner,{...body,orderId:purchase.id},400);
+        const submit=()=>fetch('http://127.0.0.1:'+server.address().port+'/reviews',{
+            method:'POST',headers:{...customer,'Content-Type':'application/json'},body:JSON.stringify(body)});
+        const responses=await Promise.all([submit(),submit()]);
+        assert.deepEqual(responses.map(r=>r.status).sort(),[201,409]);
+        assert.equal((await responses.find(r=>r.status===201).json()).review.isVerified,true);
+        assert.equal((await db.query('SELECT order_id FROM reviews WHERE user_id=$1',[customerId])).rows[0].order_id,purchase.id);
+        const unverified=await request('/reviews',owner,{...body,rating:3,isVerified:true},201);
+        assert.equal(unverified.review.isVerified,false);
+        const publicPage=await request(path+'?limit=1');
+        assert.equal(publicPage.summary.averageRating,4);
+        assert.equal(publicPage.pagination.totalPages,2);
+        assert.equal(publicPage.reviews.length,1);
+        assert.ok(!JSON.stringify(publicPage).includes(purchase.id));
+        await db.query('UPDATE reviews SET is_approved=false WHERE id=$1',[unverified.review.id]);
+        assert.equal((await request(path)).summary.totalReviews,1);
+        assert.equal((await request('/reviews/product/2')).summary.totalReviews,0);
     });
 });

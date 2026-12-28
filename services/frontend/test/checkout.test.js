@@ -2,10 +2,63 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getGeneralQuestionUrl, getGeneralInquiryUrl, getCategoryHelpUrl, getAccountHelpUrl, getProductInquiryUrl, getCartOrderUrl, getCheckoutOrderUrl } from '../src/utils/whatsapp.js'
 import { checkoutLines, confirmedOrder, fulfilmentQuote, cartSignature, checkoutAmounts, orderNumberPattern, selectedAddress, sentooLink, verifiedPaymentState } from '../src/utils/checkout.js'
+import { deliveryMinimum, homeDeliveryOpen } from '../src/utils/deliveryAvailability.js'
 
 test('checkout does not promise free delivery before a zone has been verified', () => {
   assert.equal(checkoutAmounts(15, null, 0), null)
   assert.deepEqual(checkoutAmounts(0.1 + 0.2, 0, 0.1), { subtotal: 0.3, deliveryFee: 0, discount: 0.1, total: 0.2 })
+})
+
+test('only bookable eligible zones contribute to advertised delivery savings', () => {
+  const active = { slug: 'near', freeThreshold: 100, bookable: true }
+  const paused = { slug: 'far', freeThreshold: 50, bookable: false }
+  const flat = { slug: 'bandabou', freeThreshold: null, bookable: true }
+  const data = { homeDeliveryAvailable: true, zones: [paused, flat, active] }
+  assert.equal(deliveryMinimum(data), 100)
+  assert.equal(deliveryMinimum({ ...data, homeDeliveryAvailable: false }), null)
+  assert.equal(deliveryMinimum({ zones: [paused, flat] }), null)
+  assert.equal(deliveryMinimum({ zones: [paused, { ...active, freeThreshold: -1 }] }), null)
+  assert.equal(homeDeliveryOpen({ zones: [paused] }), false)
+  assert.equal(homeDeliveryOpen({ zones: [paused, flat] }), true)
+  const legacy = { freeShippingThreshold: 100, zones: [{ slug: 'near', freeThreshold: 100 }] }
+  assert.equal(homeDeliveryOpen(legacy), true)
+  assert.equal(deliveryMinimum(legacy), null)
+})
+
+test('an online delivery pause leaves coordinated and scheduled pickup available', () => {
+  const quote = { homeDeliveryAvailable: false, coordinatePickup: true, policy: { address: 'Store' }, runs: [] }
+  const input = { delivery: { homeDeliveryAvailable: false }, quote, pickup: true, subtotal: 80, discount: 10 }
+  const coordinated = fulfilmentQuote(input)
+  assert.equal(coordinated.homeDeliveryAvailable, false)
+  assert.equal(coordinated.coordinatePickup, true)
+  assert.equal(coordinated.run.pickup_point, 'Store')
+  assert.deepEqual(coordinated.expected, { subtotal: 80, discount: 10, deliveryFee: 0, total: 70 })
+  const scheduled = fulfilmentQuote({ ...input, runId: '4', quote: {
+    ...quote, runs: [{ area: 'pickup', id: 4, pickup_point: 'Store' }]
+  } })
+  assert.equal(scheduled.run.id, 4)
+  assert.equal(scheduled.coordinatePickup, false)
+  assert.equal(scheduled.expected.deliveryFee, 0)
+  assert.equal(fulfilmentQuote({ ...input, quote: { ...quote, coordinatePickup: false } }).run, undefined)
+})
+
+test('an outdated delivery slot cannot be ordered when the schedule, zone or quote closes', () => {
+  const quote = { zone: { slug: 'near', name: 'Nearby', fee: 10, free_enabled: true },
+    threshold: 100, runs: [{ id: 3, area: 'near' }], homeDeliveryAvailable: true }
+  const input = { pickup: false, runId: '3', subtotal: 120, discount: 0, quote }
+  assert.equal(fulfilmentQuote(input).expected.deliveryFee, 0)
+  for (const change of [
+    { delivery: { homeDeliveryAvailable: false } },
+    { quote: { ...quote, homeDeliveryAvailable: false } },
+    { quote: { ...quote, runs: [{ area: 'pickup', id: 3 }] } },
+    { quote: { ...quote, zone: { ...quote.zone, bookable: false } } },
+    { delivery: { zones: [{ slug: 'near', bookable: false }, { slug: 'far', bookable: true }] } }
+  ]) {
+    const state = fulfilmentQuote({ ...input, ...change })
+    assert.equal(state.run, undefined)
+    assert.equal(state.deliveryFee, null)
+    assert.equal(state.expected, null)
+  }
 })
 
 test('autocomplete never substitutes the first neighborhood or a previous match', () => {

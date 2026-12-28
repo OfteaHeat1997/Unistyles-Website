@@ -3,7 +3,7 @@ import ProductGallery from '../components/BraGallery'
 import { changeBraVariant, coverColor, initialBraVariant } from '../utils/braGallery'
 import { availableBraVariants, compareSizes, normalizeBraColor, soldOutBraColors } from '../utils/braFilters'
 import ProductImage from '../components/ProductImage'
-import { useParams, useSearchParams, Link } from 'react-router-dom'
+import { useLocation, useParams, useSearchParams, Link } from 'react-router-dom'
 import { useState, useEffect, useMemo } from 'react'
 import { useProduct, useProductsByCategory } from '../hooks/useProducts'
 import { cartStore } from '../stores/cartStore'
@@ -44,10 +44,23 @@ function ProductDetail({ id }) {
   const [showReviewForm, setShowReviewForm] = useState(false)
   const [reviewForm, setReviewForm] = useState({ rating: 5, title: '', comment: '' })
   const [reviewSubmitting, setReviewSubmitting] = useState(false)
-  const { isAuthenticated, token } = useAuth()
+  const { isAuthenticated, request, sessionId } = useAuth()
+  const { pathname, search, hash } = useLocation()
+  const [submitted, setSubmitted] = useState(false)
+  useEffect(() => {
+    setShowReviewForm(false)
+    setReviewError('')
+    setSubmitted(false)
+    setReviewForm({ rating: 5, title: '', comment: '' })
+  }, [sessionId])
 
   // Product detail includes the gallery and variant stock from Directus.
   const { data: product, isLoading, error, refetch } = useProduct(id)
+  useEffect(() => {
+    if (hash !== '#reviews' || !product?.id || reviewStatus === 'loading') return
+    const frame = requestAnimationFrame(() => document.getElementById('reviews')?.scrollIntoView())
+    return () => cancelAnimationFrame(frame)
+  }, [hash, product?.id, reviewStatus])
 
   // Get category slug for related products
   const categorySlug = product?.category?.slug || product?.categorySlug
@@ -99,7 +112,7 @@ function ProductDetail({ id }) {
     if (!product?.id) return
     const controller = new AbortController()
     setReviewStatus('loading')
-    fetch('/api/reviews/product/' + product.id + '?page=' + reviewPage, { signal: controller.signal })
+    fetch('/api/reviews/product/' + product.id + '?page=' + reviewPage, { signal: controller.signal, cache: 'no-store' })
       .then(async r => {
         if (!r.ok) throw new Error('Review service unavailable')
         const data = await r.json()
@@ -115,25 +128,18 @@ function ProductDetail({ id }) {
 
   const handleReviewSubmit = async (e) => {
     e.preventDefault()
-    if (!isAuthenticated || !product) return
+    if (!isAuthenticated || !product || reviewSubmitting || submitted) return
     setReviewSubmitting(true)
+    setReviewError('')
     try {
-      const res = await fetch('/api/reviews', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ productId: product.id, ...reviewForm })
-      })
-      const data = await res.json()
-      if (res.ok) {
-        setReviewPage(1)
-        setReviewRefresh(v => v + 1)
-        setReviewError('')
-        setShowReviewForm(false)
-        setReviewForm({ rating: 5, title: '', comment: '' })
-      } else {
-        setReviewError(data.error || 'Failed to submit review')
-      }
-    } catch { setReviewError('Failed to submit review. Try again.') }
+      const data = await request('reviews', { body: { productId: product.id, ...reviewForm } })
+      if (!data.review?.id) throw new Error('Review submission could not be confirmed. Refresh the page to check.')
+      setSubmitted(true)
+      setReviewPage(1)
+      setReviewRefresh(v => v + 1)
+      setShowReviewForm(false)
+      setReviewForm({ rating: 5, title: '', comment: '' })
+    } catch (error) { setReviewError(error.message || 'Failed to submit review. Try again.') }
     finally { setReviewSubmitting(false) }
   }
 
@@ -506,7 +512,7 @@ function ProductDetail({ id }) {
           </div>
 
           {/* Reviews Section */}
-          <div style={{ marginTop: '80px' }}>
+          <div id="reviews" style={{ marginTop: '80px', scrollMarginTop: '120px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px' }}>
               <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '28px' }}>
                 Customer Reviews
@@ -516,7 +522,7 @@ function ProductDetail({ id }) {
                   </span>
                 )}
               </h2>
-              {isAuthenticated && !showReviewForm && reviewStatus === 'ready' && (
+              {isAuthenticated && !submitted && !showReviewForm && reviewStatus === 'ready' && (
                 <button onClick={() => setShowReviewForm(true)} className="btn-shop" style={{ padding: '10px 25px', fontSize: '13px' }}>
                   Write a Review
                 </button>
@@ -524,7 +530,7 @@ function ProductDetail({ id }) {
             </div>
 
             {/* Rating Summary */}
-            {reviewSummary && reviewSummary.totalReviews > 0 && (
+            {reviewStatus === 'ready' && reviewSummary && reviewSummary.totalReviews > 0 && (
               <div style={{ display: 'flex', gap: '40px', alignItems: 'center', marginBottom: '30px', padding: '20px', background: 'var(--cream-bg)', borderRadius: '10px' }}>
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: '48px', fontWeight: '700', color: 'var(--dark)' }}>{reviewSummary.averageRating.toFixed(1)}</div>
@@ -550,9 +556,13 @@ function ProductDetail({ id }) {
               </div>
             )}
 
+            {submitted && <p role="status">Thank you. Your review was submitted.</p>}
+            {!isAuthenticated && reviewStatus === 'ready' && reviews.length > 0 && (
+              <p><Link to="/login" state={{ from: { pathname, search, hash: '#reviews' } }}>Log in to write a review</Link></p>
+            )}
             {reviewError && <p role="alert">{reviewError}</p>}
             {/* Review Form */}
-            {showReviewForm && (
+            {isAuthenticated && showReviewForm && (
               <form onSubmit={handleReviewSubmit} style={{ padding: '25px', background: 'var(--cream-bg)', borderRadius: '10px', marginBottom: '30px' }}>
                 <h4 style={{ marginBottom: '20px', fontSize: '16px' }}>Your Review</h4>
                 <div style={{ marginBottom: '15px' }}>
@@ -582,7 +592,7 @@ function ProductDetail({ id }) {
                   <button type="submit" className="btn-shop" disabled={reviewSubmitting} style={{ padding: '10px 30px' }}>
                     {reviewSubmitting ? 'Submitting...' : 'Submit Review'}
                   </button>
-                  <button type="button" onClick={() => setShowReviewForm(false)} className="btn-outline" style={{ padding: '10px 20px' }}>
+                  <button type="button" disabled={reviewSubmitting} onClick={() => {setShowReviewForm(false); setReviewError('')}} className="btn-outline" style={{ padding: '10px 20px' }}>
                     Cancel
                   </button>
                 </div>
@@ -621,11 +631,11 @@ function ProductDetail({ id }) {
               <div style={{ textAlign: 'center', padding: '40px', background: 'var(--cream-bg)', borderRadius: '10px' }}>
                 <p style={{ fontSize: '16px', marginBottom: '10px' }}>No reviews yet</p>
                 <p style={{ fontSize: '13px', color: 'var(--dark-warmth)' }}>
-                  {isAuthenticated ? 'Be the first to review this product!' : <Link to="/login">Log in to write a review</Link>}
+                  {isAuthenticated ? 'Be the first to review this product!' : <Link to="/login" state={{ from: { pathname, search, hash: '#reviews' } }}>Log in to write a review</Link>}
                 </p>
               </div>
             )}
-            {reviewPages > 1 && <div>
+            {reviewStatus === 'ready' && reviewPages > 1 && <div>
               <button disabled={reviewPage <= 1} onClick={() => setReviewPage(p => p - 1)}>Previous reviews</button>
               <span> {reviewPage} / {reviewPages} </span>
               <button disabled={reviewPage >= reviewPages} onClick={() => setReviewPage(p => p + 1)}>Next reviews</button>

@@ -13,6 +13,7 @@ import { mapLink, whatsapp, paySentoo } from '../utils/delivery'
 import {useAuth} from '../contexts/AuthContext'
 import { getToken } from '../utils/session'
 import { cartSignature, checkoutLines, checkoutRequest, confirmedOrder, fulfilmentQuote, orderIdPattern } from '../utils/checkout'
+import { homeDeliveryOpen, zoneClosed } from '../utils/deliveryAvailability'
 
 const attemptKey = 'unistyles.checkout.pending'
 function checkoutKey() {
@@ -105,9 +106,9 @@ function Checkout() {
   }, [])
 
 
-  const { selectedZone, area, windows, coordinatePickup, run, net, zoneThreshold,
+  const { homeDeliveryAvailable, selectedZone, area, windows, coordinatePickup, run, net, zoneThreshold,
     needsQuote, deliveryFee, expected, orderTotal } = fulfilmentQuote({
-      quote, pickup, runId, subtotal: total, discount: couponDiscount
+      quote, pickup, runId, subtotal: total, discount: couponDiscount, delivery
     })
   const canUseSentoo = sentooEnabled && expected && orderTotal >= 1
   const canProceed = delivery.available && !delivery.isFetching && !busy && !duplicate && !authLoading && !checkingCoupon && cart.length > 0 &&
@@ -196,6 +197,9 @@ function Checkout() {
       // Availability can change between the initial quote and confirmation.
       const current = await delivery.refetch()
       if (!current.isSuccess) throw new Error('Checkout is temporarily unavailable. Contact us on WhatsApp.')
+      if (!pickup && (!homeDeliveryOpen(current.data, quote) || zoneClosed(current.data, selectedZone))) {
+        throw new Error('Delivery is no longer available for this order. Check other times or select free pickup.')
+      }
       if (token !== getToken() || !cartStore.isReady() || cartSignature(cartStore.getCart()) !== snapshot) {
         throw new Error('Your cart or account changed. Please review your order again.')
       }
@@ -344,6 +348,10 @@ function Checkout() {
             <form onSubmit={handleSubmit}>
               {deliveryNotice}
               {delivery.isLoading && <p role="status">Checking checkout availability…</p>}
+              {!pickup && step > 1 && !busy && !run && <p role="alert">
+                This delivery time is no longer available.{' '}
+                <button type="button" className="btn-outline" onClick={() => setStep(1)}>Review pickup and delivery</button>
+              </p>}
               {orderError && <p role="alert" style={{ color: '#a32b21', padding: 12 }}>{orderError}</p>}
               {duplicate && <p><Link to="/track-order">Check an existing order</Link>{' '}
                 <button type="button" className="btn-outline" onClick={startNewOrder}>Start a separate order</button>
@@ -391,18 +399,31 @@ function Checkout() {
                   </div>
 
 
-                  <h3 style={{ marginBlock:20 }}>How would you like to receive your order?</h3>
-                  <div style={{display:'grid',gap:10}}>
+                  <h3 id="checkout-fulfilment" style={{ marginBlock:20 }}>How would you like to receive your order?</h3>
+                  <div role="radiogroup" aria-labelledby="checkout-fulfilment" style={{display:'grid',gap:10}}>
                     {['pickup','delivery'].map(m=><label key={m} style={{padding:14,borderRadius:10,
-                      border:mode===m?'2px solid #1B4D4F':'1px solid #ddd',cursor:'pointer'}}>
-                      <input type="radio" name="fulfilment" checked={mode===m} onChange={()=>{
+                      border:mode===m?'2px solid #1B4D4F':'1px solid #ddd',
+                      cursor:m==='delivery' && !homeDeliveryAvailable?'not-allowed':'pointer'}}>
+                      <input type="radio" name="fulfilment" checked={mode===m}
+                        disabled={m==='delivery' && !homeDeliveryAvailable}
+                        aria-describedby={m==='delivery' && !homeDeliveryAvailable?'delivery-status':undefined}
+                        onChange={()=>{
                         setMode(m)
+                        setOrderError('')
                         setFormData(f=>({...f,paymentMethod:sentooEnabled && net>=1?'sentoo':m==='pickup'?'cod':'bank_transfer'}))
                       }} /> {m==='pickup'?'Free pickup · Retiro gratis':'Home delivery · Entrega a domicilio'}
                     </label>)}
-                    <p>Discreet packaging · Empaque discreto</p>
                   </div>
-                  {!pickup && <div style={{display:'grid',gap:10,marginTop:16}}>
+                  {!homeDeliveryAvailable && <div style={{marginBlock:12}}>
+                    <p id="delivery-status" role="status">
+                      Home delivery is unavailable online. {pickup ? 'Pickup is free.' : 'Select free pickup to continue.'}
+                      <br/><span lang="es">No hay reparto en línea. Puedes elegir el retiro gratis.</span>
+                    </p>
+                    <a href={whatsapp('Hi! Can I arrange home delivery? Please confirm availability and the delivery fee.',chat)}
+                      target="_blank" rel="noopener noreferrer">Ask about delivery on WhatsApp ↗</a>
+                  </div>}
+                  <p>Discreet packaging · Empaque discreto</p>
+                  {!pickup && homeDeliveryAvailable && <div style={{display:'grid',gap:10,marginTop:16}}>
                     <label>Street & house number · Dirección</label>
                     <AddressAutocomplete value={formData.address} required
                       onChange={address=>setFormData(f=>({...f,address,lat:null,lng:null}))}
@@ -417,31 +438,31 @@ function Checkout() {
                     </label>
                     <DestinationMap address={formData} onPick={(lat,lng)=>setFormData(f=>({...f,lat,lng}))}/>
                     {!needsQuote && selectedZone && <strong>{area} · XCG {deliveryFee.toFixed(2)}</strong>}
-                    {quote && !quote.error && lat && needsQuote && <p>Outside confirmed coverage. · Zona por confirmar.</p>}
+                    {quote && !quote.error && lat && !selectedZone && <p role="status">Outside confirmed coverage. · Zona por confirmar.</p>}
                   </div>}
-                  <div style={{display:'grid',gap:10,marginTop:18}}>
+                  {(pickup || homeDeliveryAvailable) && <div style={{display:'grid',gap:10,marginTop:18}}>
                     {pickup && quote?.policy?.address && <p>Free by appointment · Previa coordinación<br/><a href={mapLink({street:quote.policy.address})} target="_blank" rel="noreferrer">{quote.policy.address} ↗</a><br/>Wait for the ready message before collecting.</p>}
                     {windows.length>0 && <strong>Next available · Próximo horario<br/>{windows[0].day} · {windows[0].window_label}</strong>}
                     {!quote ? <p>Checking availability…</p> : quote.error ? <p>Calendar unavailable</p> :
-                      coordinatePickup ? <p>Te contactaremos para acordar el día y la hora de recogida.</p> : windows.length ? <label>Choose a time · Horario de Curaçao
-                        <select required aria-label="Window" value={runId} onChange={e=>setRunId(e.target.value)}
+                      coordinatePickup ? <p role="status">We’ll contact you to arrange pickup. <span lang="es">Te contactaremos para acordar la recogida.</span></p> : windows.length ? <label>Choose a time · Horario de Curaçao
+                        <select required value={runId} onChange={e=>setRunId(e.target.value)}
                           style={{padding:12,width:'100%',marginTop:8}}>
                           <option value="">Select date and time</option>
                           {windows.map(r=><option key={r.id} value={r.id}>{r.day} · {r.window_label} {r.pickup_point}</option>)}
                         </select>
-                      </label> : (pickup || lat) && <p>No available times · Sin horarios disponibles</p>}
+                      </label> : (pickup || selectedZone) && <p role="status">No available times · Sin horarios disponibles</p>}
                     {run && <div style={{background:'var(--cream-bg)',padding:14}}>
                       <strong>{run.pickup_point || formData.address}</strong>
                       {!coordinatePickup && <p>Request subject to store confirmation. Booking closes · Cierre {run.cutoff}</p>}
                       <p>Online payment hold · Reserva de pago de hasta 30 min.</p>
                     </div>}
-                    {!coordinatePickup && !windows.length && quote && <>
-                      <button type="button" className="btn-outline" onClick={()=>setRefresh(n=>n+1)}>Refresh times</button>
+                    {!coordinatePickup && !windows.length && quote && (pickup || lat || quote.error) && <>
+                      <button type="button" className="btn-outline" onClick={()=>{ delivery.refetch(); setRefresh(n=>n+1) }}>Refresh times</button>
                       <a className="btn-whatsapp" target="_blank" rel="noreferrer"
                         href={whatsapp('Please confirm '+mode+' availability and price for '+(pickup?'pickup':formData.address)+' · XCG '+net.toFixed(2),chat)}>
                         To be confirmed by WhatsApp ↗</a>
                     </>}
-                  </div>
+                  </div>}
                   <button disabled={!canProceed} type="submit" className="btn-shop" style={{ width: '100%', marginTop: '30px', padding: '15px' }}>
                     Continue to Payment
                   </button>
@@ -648,7 +669,7 @@ function Checkout() {
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                   <span>{pickup?'Pickup':'Delivery'}</span>
-                  <span>{needsQuote ? 'Confirm pin' : deliveryFee === 0 ? 'FREE' : `XCG ${deliveryFee.toFixed(2)}`}</span>
+                  <span>{needsQuote ? (!homeDeliveryAvailable || selectedZone ? 'Unavailable' : 'Confirm pin') : deliveryFee === 0 ? 'FREE' : `XCG ${deliveryFee.toFixed(2)}`}</span>
                 </div>
                 {couponDiscount > 0 && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#3D7A5F' }}>

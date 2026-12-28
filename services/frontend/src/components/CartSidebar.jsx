@@ -8,7 +8,7 @@ import { getCartOrderUrl } from '../utils/whatsapp'
 
 function CartSidebar({ isOpen, onClose }) {
   const { chat } = useStoreContact()
-  const {freeShippingThreshold}=useDeliveryZones()
+  const { homeDeliveryAvailable, deliveryMinimum } = useDeliveryZones()
   const [cart, setCart] = useState(cartStore.getCart())
   const [itemCount, setItemCount] = useState(cartStore.getItemCount())
   const [total, setTotal] = useState(cartStore.getTotal())
@@ -238,9 +238,10 @@ function CartSidebar({ isOpen, onClose }) {
               <span style={{ fontSize: '16px', fontWeight: '500' }}>Subtotal:</span>
               <span style={{ fontSize: '18px', fontWeight: '600' }}>XCG {total.toFixed(2)}</span>
             </div>
-            {Number.isFinite(freeShippingThreshold) && <p style={{ marginBottom: 14 }}>{total >= freeShippingThreshold ? 'Free delivery' : 'Add XCG ' + (freeShippingThreshold - total).toFixed(2) + ' for free delivery'} · Eligible zones only · after discounts</p>}
-            <p style={{ fontSize: '12px', color: 'var(--dark-warmth)', marginBottom: '15px' }}>
-              Shipping calculated at checkout
+            {deliveryMinimum != null && <p style={{ marginBottom: 14 }}>Free delivery in eligible zones from XCG {deliveryMinimum} after discounts.</p>}
+            <p role="status" style={{ fontSize: '12px', color: 'var(--dark-warmth)', marginBottom: '15px' }}>
+              {homeDeliveryAvailable ? 'Check pickup and delivery options at checkout.'
+                : 'Home delivery is unavailable online. Choose free pickup or ask us on WhatsApp.'}
             </p>
             {cartStore.isReady() && <><Link
               to="/checkout"
