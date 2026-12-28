@@ -5,7 +5,7 @@ import { ContactEmail, StorePolicy } from './StorePolicy'
 
 export default function Privacy() {
   const { data: page } = usePage('privacy')
-  const hasCmsCopy = usePageSections(page).length > 0
+  const hasCmsCopy = usePageSections(page).some(block => block.type === 'paragraph')
   return (
     <StorePolicy title={<span {...studio('pages', page?.id, 'title')}>{page?.title || 'Privacy Policy'}</span>}>
       {hasCmsCopy ? <PageContent page={page} /> : <>

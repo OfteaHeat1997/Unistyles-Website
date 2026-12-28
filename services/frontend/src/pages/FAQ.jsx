@@ -1,4 +1,4 @@
-import PageContent, { usePageSections } from '../components/PageContent'
+import PageContent, { PagePhoto, usePageSections } from '../components/PageContent'
 import { faqEntries } from '../services/faqContent'
 import { studio } from '../services/homeContent'
 import { usePage } from '../hooks/useProducts'
@@ -28,8 +28,11 @@ export default function FAQ() {
     <section className="store-info store-faq">
       <Link to="/">Home</Link>
       <h1 {...studio('pages', page?.id, 'title')}>{page?.title || 'Frequently Asked Questions'}</h1>
-      {(cmsQuestions.length ? cmsQuestions.map(({ question, answers }) => [question, answers.map((answer, i) => <span key={i}>{i > 0 && <br />}{answer}</span>)]) : questions).map(([question, answer]) => (
-        <details key={question} name="store-faq">
+      {cmsQuestions.length > 0 && <PagePhoto src={page?.featuredImage} />}
+      {(cmsQuestions.length ? cmsQuestions.map(({ question, answers }) => [question, answers.map((answer, i) => typeof answer === 'string'
+        ? <span key={i}>{i > 0 && <br />}{answer}</span>
+        : <PagePhoto key={i} src={answer.src} alt={answer.alt} />)]) : questions).map(([question, answer]) => (
+        <details key={question} name="store-faq" {...studio('pages', page?.id, 'content')}>
           <summary>{question}</summary>
           <p>{answer}</p>
         </details>

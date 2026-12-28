@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { PageBlocks, usePageSections } from '../components/PageContent'
 import { studio } from '../services/homeContent'
 import ProductImage from '../components/ProductImage'
 import { usePage, useHomepage, useBrands } from '../hooks/useProducts'
@@ -15,19 +15,13 @@ function About() {
   const { data: home } = useHomepage()
   const { data: brands } = useBrands()
   const media = home?.promoBanner || {}
-  // Read only plain headings and paragraphs. Never attach CMS markup to the document.
-  const copy = useMemo(() => {
-    if (!page?.content) return null
-    const template = document.createElement('template')
-    template.innerHTML = page.content
-    const paragraphs = [...template.content.querySelectorAll('p')].map(p => p.textContent.trim()).filter(Boolean)
-    const heading = template.content.querySelector('h2,h3')?.textContent.trim()
-    return paragraphs.length ? { heading, paragraphs } : null
-  }, [page?.content])
+  const cover = page?.featuredImage || media.aboutHero
+  const blocks = usePageSections(page)
+  const hasCopy = blocks.some(block => block.type === 'paragraph')
   return (
     <div className="about-page">
       {/* Hero Section */}
-      <section className="about-hero" style={media.aboutHero ? { backgroundImage: 'url("' + media.aboutHero + '"), url("/images/LEONISA_HD_01.jpg")' } : undefined}>
+      <section className="about-hero" style={cover ? { backgroundImage: 'url("' + cover + '"), url("/images/LEONISA_HD_01.jpg")' } : undefined}>
         <div className="about-hero-overlay"></div>
         <div className="about-hero-content">
           <span className="about-tagline">UniStyles · Curaçao</span>
@@ -42,13 +36,14 @@ function About() {
           <div className="mission-grid">
             <div className="mission-text" {...studio('pages', page?.id, 'content')}>
               <span className="section-label">Our collection</span>
-              <h2>{copy?.heading || 'Start with the fit'}</h2>
-              {copy ? copy.paragraphs.map((text, i) => <p key={i}>{text}</p>) : <>
+              {!blocks.some(block => block.type === 'heading') && <h2>Start with the fit</h2>}
+              <PageBlocks blocks={blocks} />
+              {!hasCopy && <>
               <p>Looking for a familiar bra? Use the reference on its label to find the style, then check the available colours and sizes. Some styles use a band and cup size, while others use letters.</p>
               <p>If you’re unsure, send us the reference and the size you usually wear. We can help you compare your options.</p>
               </>}
             </div>
-            <div className="mission-image">
+            <div className="mission-image" data-us-section="Imagen de la colección" {...studio('homepage', home?.id, 'promo_banner')}>
               <ProductImage src={media.aboutImage} artworkFallback="/images/LEONISA_HD_02.jpg" alt="Leonisa lingerie collection" loading="lazy" />
             </div>
           </div>
@@ -59,7 +54,7 @@ function About() {
       <section className="about-story">
         <div className="about-container">
           <div className="story-grid">
-            <div className="story-image">
+            <div className="story-image" data-us-section="Imagen de la historia" {...studio('homepage', home?.id, 'promo_banner')}>
               <ProductImage src={media.aboutJourney} artworkFallback="/images/LEONISA_HD_04.jpg" alt="Leonisa collection" loading="lazy" />
             </div>
             <div className="story-text">
@@ -135,7 +130,7 @@ function About() {
           </div>
           <div className="about-brands-grid">
             {storeBrands(brands).map(brand => (
-              <Link className="about-brand-item" key={brand.id} to={brand.link}>
+              <Link className="about-brand-item" {...studio('brands', brand.recordId, 'name', 'logo', 'featured')} key={brand.id} to={brand.link}>
                 <ProductImage product={brand} artworkFallback={brand.legacyImage} alt={brand.name} loading="lazy"
                   style={{width: '100px', maxWidth: '100%', height: '50px', objectFit: 'contain'}} />
                 <p>{brand.category}</p>

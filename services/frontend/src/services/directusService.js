@@ -1,3 +1,4 @@
+import { catalogUrl } from './catalogUrl.js'
 import { fileURL, inOrder, selection, promoFrom, slidesFrom } from './homeContent.js'
 import { galleryViews } from '../utils/braGallery'
 
@@ -13,7 +14,9 @@ import { galleryViews } from '../utils/braGallery'
  * the rest of the frontend already expects.
  */
 
-const DIRECTUS_URL = (import.meta.env.VITE_DIRECTUS_URL || '').replace(/\/$/, '');
+// Static builds may have no /items proxy. An explicitly empty URL still selects same-origin.
+const DEFAULT_CMS = import.meta.env.PROD ? 'https://cms.unistylescuracao.com' : '';
+const DIRECTUS_URL = (import.meta.env.VITE_DIRECTUS_URL ?? DEFAULT_CMS).replace(/\/$/, '');
 const USE_CMS = import.meta.env.VITE_USE_CMS !== 'false';
 
 async function parseJsonResponse(response) {
@@ -25,7 +28,7 @@ async function parseJsonResponse(response) {
 }
 
 function buildUrl(path, params = {}) {
-  const url = new URL(`/items${path}`, DIRECTUS_URL || window.location.origin);
+  const url = catalogUrl(path, DIRECTUS_URL, window.location.origin);
   Object.entries(params).forEach(([key, value]) => {
     if (value === undefined || value === null) return;
     if (Array.isArray(value)) {

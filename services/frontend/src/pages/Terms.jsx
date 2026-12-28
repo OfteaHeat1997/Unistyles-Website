@@ -8,7 +8,7 @@ import { ContactEmail, Returns, StorePolicy } from './StorePolicy'
 
 export default function Terms() {
   const { data: page } = usePage('terms')
-  const hasCmsCopy = usePageSections(page).length > 0
+  const hasCmsCopy = usePageSections(page).some(block => block.type === 'paragraph')
   const { chat } = useStoreContact()
   return (
     <StorePolicy title={<span {...studio('pages', page?.id, 'title')}>{page?.title || 'Terms & Conditions'}</span>}>

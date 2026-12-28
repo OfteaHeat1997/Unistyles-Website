@@ -62,5 +62,6 @@ export function inOrder(rows, ids) {
 // The regular storefront never loads the editor or accepts editing messages.
 export function studio(collection, item, ...fields) {
   if (typeof document === 'undefined' || !document.documentElement.hasAttribute('data-us-studio')) return {}
+  if (item == null && !['homepage', 'business_settings'].includes(collection)) return {}
   return { 'data-us-edit': JSON.stringify({collection, item: item ?? null, fields, mode: 'drawer'}) }
 }

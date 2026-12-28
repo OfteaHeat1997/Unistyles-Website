@@ -25,10 +25,10 @@ function ProductSelection({ title, products, id, edit }) {
   const [expanded, setExpanded] = useState(false)
   if (!products.length) return null
   return (
-    <section className="products-section" aria-label={title} {...edit}>
+    <section className="products-section" aria-label={title}>
       <div className="container">
         <div className="section-header">
-          <h2>{title}</h2>
+          <h2 {...edit}>{title}</h2>
           {products.length > 4 && (
             <button type="button" className="view-all-link" aria-expanded={expanded} aria-controls={id}
               onClick={() => setExpanded(!expanded)}>
@@ -38,7 +38,8 @@ function ProductSelection({ title, products, id, edit }) {
         </div>
         <div id={id} className="products-grid-4">
           {(expanded ? products : products.slice(0, 4)).map(product => (
-            <Link to={'/product/' + product.id} className="product-tile" key={product.id}>
+            <Link to={'/product/' + product.id} className="product-tile" key={product.id}
+              {...studio('products', product.id, 'name', 'image', 'price', 'badge')}>
               <div className="product-image">
                 <ProductImage product={product} alt="" loading="lazy" />
                 {product.badge && <span className="product-badge">{product.badge}</span>}
@@ -89,7 +90,8 @@ function Home() {
   return (
     <div className="home-page">
       <HeroSlider />
-      <NewReleasesCarousel products={carouselProducts} title={title} />
+      <NewReleasesCarousel products={carouselProducts} title={title}
+        edit={homeEdit('new_arrivals', 'featured_products', 'promo_banner')} />
       {(isLoading || fallback.isLoading) && <p className="store-home-status" role="status">Loading collections…</p>}
       {!isLoading && !fallback.isLoading && !carouselProducts.length && (
         <p className="store-home-status" role="status">
@@ -118,7 +120,7 @@ function Home() {
       <ProductSelection title={arrivalsTitle} edit={homeEdit('new_arrivals', 'promo_banner')} products={newArrivals} id="new-releases" />
 
       {/* Featured Banner */}
-      <section className="featured-banner" {...homeEdit('promo_banner')}>
+      {promo.enabled !== false && <section className="featured-banner" {...homeEdit('promo_banner')}>
         <div className="banner-content">
           <div className="banner-text">
             <span className="banner-label">{promo.label || 'Featured Brand'}</span>
@@ -130,7 +132,7 @@ function Home() {
             <ProductImage src={promo.image} artworkFallback="/images/LEONISA_HD_03.jpg" alt={promo.alt || promo.title || 'Leonisa collection'} loading="lazy" />
           </div>
         </div>
-      </section>
+      </section>}
 
       <ProductSelection title={featuredTitle} edit={homeEdit('featured_products', 'promo_banner')} products={featured} id="featured-products" />
 
@@ -195,7 +197,7 @@ function Home() {
       {displayBrands.length > 0 && <section className="brands-section-new">
         <div className="container">
           <div className="section-header centered">
-            <h2 {...homeEdit('promo_banner')}>{promo.brandsTitle || 'Our Brands'}</h2>
+            <h2 data-us-section="Título de marcas" {...homeEdit('promo_banner')}>{promo.brandsTitle || 'Our Brands'}</h2>
           </div>
           <div className="brands-logo-grid">
             {displayBrands.map((brand) => (

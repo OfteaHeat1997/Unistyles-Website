@@ -1,3 +1,4 @@
+import { studio } from '../services/homeContent'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
 import AnimatedLogo from './AnimatedLogo'
@@ -6,7 +7,7 @@ import { storeCategories } from './storeNavigation'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 
 function Footer() {
-  const { phone, chat, email, tagline, location, social, hours } = useStoreContact()
+  const { storeName, phone, chat, email, tagline, location, social, hours } = useStoreContact()
   const { data } = useCategories()
   const categories = storeCategories(data)
   return (
@@ -16,8 +17,8 @@ function Footer() {
           <Link to="/" aria-label="UniStyles home" className="logo logo-small">
             <AnimatedLogo variant="footer" />
           </Link>
-          <p>{tagline}</p>
-          <div className="footer-social">
+          <p {...studio('business_settings', null, 'tagline', 'logo')}>{tagline}</p>
+          <div className="footer-social" {...studio('business_settings', null, 'social_links')}>
             <a href={social.facebook} target="_blank" rel="noopener noreferrer" aria-label="Facebook"><i className="fab fa-facebook-f"></i></a>
             <a href={social.instagram} target="_blank" rel="noopener noreferrer" aria-label="Instagram"><i className="fab fa-instagram"></i></a>
             <a href={getGeneralInquiryUrl(chat)} target="_blank" rel="noopener noreferrer" aria-label="WhatsApp"><i className="fab fa-whatsapp"></i></a>
@@ -52,13 +53,13 @@ function Footer() {
         </div>
         <div className="footer-links">
           <h4>Contact</h4>
-          <ul>
+          <ul {...studio('business_settings', null, 'address', 'email', 'phone')}>
             <li>{location}</li>
             <li><a href={`tel:${phone}`}>{phone}</a></li>
             <li><a href={`mailto:${encodeURIComponent(email).replace('%40','@')}`}>{email}</a></li>
           </ul>
           <h4 style={{marginTop: '20px'}}>Hours</h4>
-          <ul>
+          <ul {...studio('business_settings', null, 'business_hours')}>
             <li>Mon-Fri: {hours.weekdays}</li>
             <li>Sat: {hours.saturday}</li>
             <li>Sun: {hours.sunday}</li>
@@ -66,7 +67,7 @@ function Footer() {
         </div>
       </div>
       <div className="footer-bottom">
-        <p>&copy; {new Date().getFullYear()} UniStyles Curaçao. All rights reserved.</p>
+        <p>&copy; {new Date().getFullYear()} {storeName}. All rights reserved.</p>
         <Link to="/terms" style={{ color: 'inherit', textDecoration: 'underline' }}>Payment &amp; return terms</Link>
       </div>
     </footer>

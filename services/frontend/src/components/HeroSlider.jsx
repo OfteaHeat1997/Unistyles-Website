@@ -47,7 +47,7 @@ function HeroSlider() {
   const { data: business } = useBusinessSettings()
   const reducedMotion = useReducedMotion()
   const [index, setIndex] = useState(0)
-  const [paused, setPaused] = useState(() => !!reducedMotion)
+  const [paused, setPaused] = useState(() => !!reducedMotion || (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-us-studio')))
   const [hovering, setHovering] = useState(false)
   const [direction, setDirection] = useState(1)
   const [failedMedia, setFailedMedia] = useState([])

@@ -20,14 +20,14 @@ function Contact() {
           <a href={getGeneralQuestionUrl(chat)} className="btn-whatsapp" target="_blank" rel="noopener noreferrer">
             Chat on WhatsApp
           </a>
-          <dl>
+          <dl {...studio('business_settings', null, 'phone', 'email', 'address', 'business_hours')}>
             <dt>Phone</dt><dd><a href={'tel:' + phone}>{phone}</a></dd>
             <dt>Email</dt><dd><a href={'mailto:' + encodeURIComponent(email).replace('%40','@')}>{email}</a></dd>
             <dt>Location</dt><dd>{location}</dd>
             <dt>Hours in Curaçao</dt>
             <dd>Monday to Friday · {hours.weekdays}<br />Saturday · {hours.saturday}<br />Sunday · {hours.sunday}</dd>
           </dl>
-          <nav aria-label="Social profiles">
+          <nav aria-label="Social profiles" {...studio('business_settings', null, 'social_links')}>
             <a href={social.instagram} target="_blank" rel="noopener noreferrer">Instagram</a>
             <a href={social.facebook} target="_blank" rel="noopener noreferrer">Facebook</a>
             <a href={social.tiktok} target="_blank" rel="noopener noreferrer">TikTok</a>
