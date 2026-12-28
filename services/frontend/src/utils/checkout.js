@@ -1,3 +1,5 @@
+import { homeDeliveryOpen, zoneClosed } from './deliveryAvailability.js'
+
 export function cartSignature(items) {
   return JSON.stringify(items.map(({ id, size, color, quantity, price }) => [id, size || '', color || '', quantity, Number(price)]))
 }
@@ -49,12 +51,14 @@ export async function checkoutRequest(path, options = {}) {
   return data
 }
 
-export function fulfilmentQuote({ quote, pickup, runId, subtotal, discount }) {
+export function fulfilmentQuote({ quote, pickup, runId, subtotal, discount, delivery }) {
+  const homeDeliveryAvailable = homeDeliveryOpen(delivery, quote)
   const selectedZone = pickup ? null : quote?.zone
   const area = pickup ? 'Pickup' : selectedZone?.name
   const runs = Array.isArray(quote?.runs) ? quote.runs : []
   const slug = pickup ? 'pickup' : selectedZone?.slug
-  const windows = runs.filter(r => slug && r?.area === slug && r.id != null)
+  const deliveryBlocked = !pickup && (!homeDeliveryAvailable || zoneClosed(delivery, selectedZone))
+  const windows = deliveryBlocked ? [] : runs.filter(r => slug && r?.area === slug && r.id != null)
   const coordinatePickup = Boolean(pickup && quote?.coordinatePickup === true && quote.policy?.address && !windows.length)
   const run = coordinatePickup ? { pickup_point: quote.policy.address, window_label: 'Previa coordinación' }
     : windows.find(r => String(r.id) === runId)
@@ -62,11 +66,11 @@ export function fulfilmentQuote({ quote, pickup, runId, subtotal, discount }) {
   const zoneThreshold = quote?.threshold == null ? null : Number(quote.threshold)
   const eligible = selectedZone?.free_enabled === true && Number.isFinite(zoneThreshold) && zoneThreshold >= 0
   const baseFee = selectedZone?.fee == null ? null : Number(selectedZone.fee)
-  const needsQuote = !pickup && (!area || !Number.isFinite(baseFee) || baseFee < 0 ||
+  const needsQuote = !pickup && (!windows.length || !area || !Number.isFinite(baseFee) || baseFee < 0 ||
     (selectedZone?.free_enabled && !eligible))
   const deliveryFee = needsQuote ? null : pickup || (eligible && net >= zoneThreshold) ? 0 : baseFee
   const expected = checkoutAmounts(subtotal, deliveryFee, discount)
-  return { selectedZone, area, windows, coordinatePickup, run, net, zoneThreshold, needsQuote,
+  return { homeDeliveryAvailable, selectedZone, area, windows, coordinatePickup, run, net, zoneThreshold, needsQuote,
     deliveryFee, expected, orderTotal: expected?.total ?? net }
 }
 

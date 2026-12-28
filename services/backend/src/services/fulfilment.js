@@ -5,9 +5,20 @@ function validPoint([lat, lng]) {
         lat >= 12 && lat <= 12.45 && lng >= -69.25 && lng <= -68.7;
 }
 
+// Only advertise booked delivery for a usable boundary, not just a price row.
+function usableBoundary(ring) {
+    if (!Array.isArray(ring) || ring.length < 3 || ring.length > 100 ||
+        !ring.every(p => Array.isArray(p) && p.length === 2 && validPoint(p))) return false;
+    let area = 0;
+    for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
+        area += ring[j][0]*ring[i][1] - ring[j][1]*ring[i][0];
+    }
+    return Math.abs(area) > 1e-10;
+}
+
 // A point on a border or in two overlapping zones needs manual review.
 function contains(ring, lat, lng) {
-    if (!Array.isArray(ring) || ring.length < 3) return false;
+    if (!usableBoundary(ring)) return false;
     let inside = false;
     for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
         const [y, x] = ring[i], [a, b] = ring[j];
@@ -18,13 +29,31 @@ function contains(ring, lat, lng) {
     return inside;
 }
 
-async function zoneAt({lat, lng}, client=db) {
+function matchingZone({lat, lng}, rows) {
     if (!validPoint([lat, lng])) return null;
-    const {rows} = await client.query("SELECT id,slug,name,fee,free_enabled,polygon FROM delivery_zones WHERE is_active AND (slug IN ('near','far','bandabou') OR slug LIKE 'custom-%')");
     const matches = rows.map(z => contains(z.polygon,lat,lng));
     if (matches.includes(null) || matches.filter(Boolean).length!==1) return null;
-    const {polygon, ...zone} = rows[matches.indexOf(true)];
-    return {...zone, fee:Number(zone.fee)};
+    const {id, slug, name, fee, free_enabled} = rows[matches.indexOf(true)];
+    return {id, slug, name, fee:Number(fee), free_enabled};
+}
+
+async function activeZones(client=db) {
+    const { rows } = await client.query(`
+        SELECT id, slug, name, fee, free_enabled, estimated_days, color, sort_order, neighborhoods, polygon
+        FROM delivery_zones
+        WHERE is_active AND (slug IN ('near','far','bandabou') OR slug LIKE 'custom-%')
+        ORDER BY sort_order ASC, id ASC`);
+    return rows;
+}
+
+async function zoneAt(point, client=db) {
+    if (!validPoint([point.lat,point.lng])) return null;
+    return matchingZone(point, await activeZones(client));
+}
+
+function bookableAreas(zones, windows) {
+    const open = new Set(windows.filter(w => w.area !== 'pickup' && w.available > 0).map(w => w.area));
+    return new Set(zones.filter(z => open.has(z.slug) && usableBoundary(z.polygon)).map(z => z.slug));
 }
 
 async function runs(admin=false,asOf=null) {
@@ -72,4 +101,4 @@ async function expireReservations() {
     } finally { client.release(); }
 }
 
-module.exports = {restoreStock, validPoint, zoneAt, runs, expireReservations};
+module.exports = {restoreStock, validPoint, zoneAt, runs, expireReservations, activeZones, matchingZone, bookableAreas};

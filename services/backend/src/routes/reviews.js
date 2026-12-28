@@ -6,9 +6,15 @@ const express = require('express');
 const router = express.Router();
 const { body, param, query, validationResult } = require('express-validator');
 const { asyncHandler } = require('../middleware/errorHandler');
-const { authenticate, optionalAuth } = require('../middleware/auth');
+const { authenticate } = require('../middleware/auth');
+const { validationMessages } = require('../utils/accountValidation');
 const db = require('../utils/db');
 const { DEFAULT_PAGE, DEFAULT_LIMIT } = require('../constants');
+const productRange = { min: 1, max: 2147483647 };
+router.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+});
 
 // The legacy schema uses UUID product keys. Do not mix it with Directus integer IDs.
 // Check the deployed type before reading or writing a review. No schema changes here.
@@ -28,9 +34,9 @@ const checkProductKey = asyncHandler(async (req, res, next) => {
 // ===========================================
 router.get('/product/:productId', checkProductKey,
     [
-        param('productId').isInt().withMessage('Valid product ID required'),
-        query('page').optional().isInt({ min: 1 }).toInt(),
-        query('limit').optional().isInt({ min: 1, max: 50 }).toInt()
+        param('productId').isInt(productRange).withMessage('Valid product ID required'),
+        query('page').optional().isString().bail().isInt(productRange).toInt(),
+        query('limit').optional().isString().bail().isInt({ min: 1, max: 50 }).toInt()
     ],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
@@ -44,18 +50,13 @@ router.get('/product/:productId', checkProductKey,
         const offset = (page - 1) * limit;
 
         // Only show approved reviews publicly
-        const countResult = await db.query(
-            'SELECT COUNT(*) as total FROM reviews WHERE product_id = $1 AND is_approved = true',
-            [productId]
-        );
-
         const result = await db.query(`
             SELECT r.id, r.rating, r.title, r.comment, r.is_verified, r.created_at,
                    u.first_name, u.last_name
             FROM reviews r
             LEFT JOIN users u ON r.user_id = u.id
             WHERE r.product_id = $1 AND r.is_approved = true
-            ORDER BY r.created_at DESC
+            ORDER BY r.created_at DESC, r.id DESC
             LIMIT $2 OFFSET $3
         `, [productId, limit, offset]);
 
@@ -95,8 +96,8 @@ router.get('/product/:productId', checkProductKey,
             pagination: {
                 page,
                 limit,
-                total: parseInt(countResult.rows[0].total),
-                totalPages: Math.ceil(countResult.rows[0].total / limit)
+                total: Number(avgResult.rows[0].total_reviews),
+                totalPages: Math.ceil(Number(avgResult.rows[0].total_reviews) / limit)
             }
         });
     })
@@ -109,57 +110,39 @@ router.get('/product/:productId', checkProductKey,
 router.post('/',
     authenticate, checkProductKey,
     [
-        body('productId').isInt().withMessage('Product ID required'),
-        body('rating').isInt({ min: 1, max: 5 }).withMessage('Rating must be 1-5'),
-        body('title').optional().isString().isLength({ max: 200 }),
-        body('comment').optional().isString().isLength({ max: 2000 }),
-        body('orderId').optional().isUUID()
+        body('productId').custom(v => ['string','number'].includes(typeof v)).bail().isInt(productRange).withMessage('Product ID required').toInt(),
+        body('rating').custom(v => ['string','number'].includes(typeof v)).bail().isInt({ min: 1, max: 5 }).withMessage('Rating must be 1-5').toInt(),
+        body('title').optional().isString().bail().trim().isLength({ max: 200 }),
+        body('comment').optional().isString().bail().trim().isLength({ max: 2000 }),
+        body('orderId').optional().isString().bail().isUUID()
     ],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            return res.status(400).json({ errors: errors.array() });
+            return res.status(400).json({ errors: validationMessages(errors) });
         }
 
         const { productId, rating, title, comment, orderId } = req.body;
 
-        // Check if user already reviewed this product
-        const existing = await db.query(
-            'SELECT id FROM reviews WHERE product_id = $1 AND user_id = $2',
-            [productId, req.user.id]
-        );
-
-        if (existing.rows.length > 0) {
-            return res.status(400).json({ error: 'You have already reviewed this product' });
-        }
-
-        // Check if this is a verified purchase
-        let isVerified = false;
-        if (orderId) {
-            const orderCheck = await db.query(
-                `SELECT o.id FROM orders o
-                 JOIN order_items oi ON o.id = oi.order_id
-                 WHERE o.id = $1 AND o.user_id = $2 AND oi.product_id = $3 AND o.status = 'delivered'`,
-                [orderId, req.user.id, productId]
-            );
-            isVerified = orderCheck.rows.length > 0;
-        } else {
-            // Check any delivered order with this product
-            const purchaseCheck = await db.query(
-                `SELECT o.id FROM orders o
-                 JOIN order_items oi ON o.id = oi.order_id
-                 WHERE o.user_id = $1 AND oi.product_id = $2 AND o.status = 'delivered'
-                 LIMIT 1`,
-                [req.user.id, productId]
-            );
-            isVerified = purchaseCheck.rows.length > 0;
-        }
-
+        // Never attach an order supplied by a client unless it belongs to this user
+        // and contains this item. Derive verification from the same row we save.
+        const { rows: [product] } = await db.query(`
+            SELECT (SELECT o.id FROM orders o JOIN order_items oi ON o.id = oi.order_id
+                    WHERE o.user_id = $2 AND oi.product_id = p.id AND o.status = 'delivered'
+                      AND ($3::uuid IS NULL OR o.id = $3)
+                    ORDER BY o.created_at DESC, o.id DESC LIMIT 1) AS purchase
+            FROM products p WHERE p.id = $1
+        `, [productId, req.user.id, orderId || null]);
+        if (!product) return res.status(404).json({ error: 'Product not found.' });
+        if (orderId && !product.purchase) return res.status(400).json({ error: 'Could not verify this purchase.' });
         const result = await db.query(`
             INSERT INTO reviews (product_id, user_id, order_id, rating, title, comment, is_verified, is_approved)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            RETURNING *
-        `, [productId, req.user.id, orderId || null, rating, title || null, comment || null, isVerified, true]);
+            SELECT $1, $2, $3, $4, $5, $6, $7, true
+            WHERE NOT EXISTS (SELECT 1 FROM reviews WHERE product_id=$1 AND user_id=$2)
+            ON CONFLICT DO NOTHING
+            RETURNING id, rating, title, comment, is_verified, created_at
+        `, [productId, req.user.id, product.purchase, rating, title || null, comment || null, Boolean(product.purchase)]);
+        if (!result.rowCount) return res.status(409).json({ error: 'You have already reviewed this product.' });
 
         const review = result.rows[0];
 
@@ -182,7 +165,7 @@ router.post('/',
 // Delete own review (authenticated)
 // ===========================================
 router.delete('/:id',
-    authenticate,
+    authenticate, checkProductKey,
     [param('id').isUUID().withMessage('Valid review ID required')],
     asyncHandler(async (req, res) => {
         const errors = validationResult(req);

@@ -92,7 +92,7 @@ function Header() {
   return (
     <>
       <div className="announcement-bar">
-        <p><Link to="/shipping">Curaçao delivery · Check fees and free delivery by area</Link></p>
+        <p><Link to="/shipping">Curaçao · Pickup and delivery options</Link></p>
       </div>
       <header className="main-header" ref={header}>
         <div className="header-inner">
