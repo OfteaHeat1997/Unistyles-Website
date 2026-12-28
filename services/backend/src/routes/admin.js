@@ -280,7 +280,11 @@ router.put('/orders/:id', authenticate, staff.access('pack','driver'), asyncHand
     if (oldStatus==='shipped' && status!=='shipped') await require('../services/tracking').stop(id).catch(()=>{});
     const kind=failure?'incident':scheduling?'rescheduled':stage==='prepared' && !failure && !old.packing_stage?'prepared':
       status!==oldStatus?(status==='shipped'&&!delivery?'pickup':status):null;
-    if(kind && (delivery||kind!=='prepared')) require('../services/trackingNotice').notify(updatedOrder,kind).catch(()=>console.warn('Notice failed'));
+    const justPaid = old.payment_status!=='paid' && updatedOrder.payment_status==='paid';
+    const notices = require('../services/trackingNotice');
+    if (justPaid) notices.notify(updatedOrder,'paid').catch(()=>console.warn('Payment notification failed'));
+    if(kind && (delivery||kind!=='prepared') && !(kind==='confirmed' && paid))
+        notices.notify(updatedOrder,kind).catch(()=>console.warn('Notice failed'));
     res.json({order:staff.project(updatedOrder,req.staff),message:'Order updated successfully'});
 }));
 

@@ -167,13 +167,44 @@ test('checkout, scheduling, payment and delivery', async t => {
         await request('/orders/'+order.id+'/issue',{cookie},{issue:'missing'},201);
         assert.equal((await request(track,{cookie})).issue,'missing');
     });
-    await t.test('registered bank transfer needs verified receipt', async () => {
+    await t.test('verified transfer sends one receipt even when retried after a route change', async t => {
+        const mail = require('../src/services/mail');
+        const wa = require('../src/services/whatsapp');
+        const notices = require('../src/services/trackingNotice');
+        const outbox = [];
+        t.mock.method(mail, 'available', async () => true);
+        t.mock.method(mail, 'publicOrigin', () => 'https://store.example.invalid');
+        t.mock.method(mail, 'send', async message => { outbox.push(message); });
+        t.mock.method(wa, 'isConfigured', () => false);
+        const original = (await db.query("SELECT value FROM settings WHERE key='tracking'")).rows[0].value;
+        t.after(async () => {
+            process.env.DELIVERY_MESSAGES='false';
+            await db.query("UPDATE settings SET value=$1 WHERE key='tracking'",[original]);
+        });
+        await db.query("UPDATE settings SET value=$1 WHERE key='tracking'",[{auto:true}]);
+        process.env.DELIVERY_MESSAGES='true';
         const { order } = await request('/orders', customer, checkout('Montaña','bank_transfer',110,'LESS'), 201);
         assert.equal(order.deliveryFee, 20);
         const path = '/admin/orders/' + order.id;
         await request(path, owner, { status:'confirmed' }, 409);
+        assert.equal(outbox.length,0);
         await request(path, owner, { status:'confirmed', received:true });
         assert.equal((await request('/orders',customer)).orders[0].paymentStatus, 'paid');
+        const paid = (await db.query('SELECT * FROM orders WHERE id=$1',[order.id])).rows[0];
+        const events = async () => (await db.query('SELECT kind,run_id,result FROM shipping_notices WHERE order_id=$1',[order.id])).rows;
+        for(let i=0;i<60 && !(await events()).some(n=>n.result==='email');i++)
+            await new Promise(resolve=>setTimeout(resolve,20));
+        assert.equal(outbox.length,1);
+        assert.equal(outbox[0].channel,'orders');
+        assert.match(outbox[0].text,/XCG 110\.00/);
+        assert.match(outbox[0].text, /https:\/\/store\.example\.invalid\/track-order\?/);
+        assert.equal(outbox[0].to,(await db.query('SELECT email FROM users WHERE id=$1',[paid.user_id])).rows[0].email);
+        await Promise.all([notices.notify(paid,'paid'),notices.notify({...paid,run_id:999},'paid')]);
+        assert.deepEqual(await events(),[{kind:'paid',run_id:0,result:'email'}]);
+        assert.equal(outbox.length,1);
+        process.env.DELIVERY_MESSAGES='false';
+        await notices.notify(paid,'shipped');
+        assert.equal(outbox.length,1);
     });
     await t.test('exactly 100 ships free and repeated cancellation restores stock only once', async () => {
         const { order, cookie } = await request('/orders', {}, checkout('Santa María','whatsapp',100), 201);

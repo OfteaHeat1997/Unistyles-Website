@@ -42,11 +42,105 @@ test('verification uses authenticated TLS with limits on 465 and STARTTLS on 587
         assert.equal(sends, 0);
         assert.equal(options.secure, port === 465);
         assert.equal(options.requireTLS, port !== 465);
+        assert.equal(options.forceAuth, true);
         assert.equal(options.tls.rejectUnauthorized, true);
         assert.equal(options.tls.minVersion, 'TLSv1.2');
         for (const key of ['dnsTimeout', 'connectionTimeout', 'greetingTimeout', 'socketTimeout']) {
             assert.ok(options[key] > 0 && options[key] <= 10000);
         }
+    }
+});
+
+test('only configured channels select the sender and private messages have one envelope recipient', async () => {
+    // Let Nodemailer compose the actual MIME message in memory, without SMTP or DNS.
+    const composer = require('nodemailer').createTransport({
+        streamTransport: true, buffer: true, disableFileAccess: true, disableUrlAccess: true
+    });
+    const messages = [];
+    const service = createMailer({
+        env: {
+            ...env, EMAIL_FROM_ACCOUNTS: 'Accounts <accounts@example.com>',
+            EMAIL_FROM_ORDERS: 'orders@example.com', EMAIL_FROM_DELIVERY: 'Delivery <delivery@example.com>'
+        },
+        transport: () => ({
+            verify: async () => true,
+            async sendMail(message) {
+                const { envelope, message: mime } = await composer.sendMail(message);
+                messages.push({ envelope, mime: mime.toString('utf8') });
+                return { accepted: envelope.to };
+            }
+        })
+    });
+    const to = 'customer@example.com';
+    const other = 'other@example.com';
+    for (const channel of ['accounts', 'orders', 'delivery', undefined]) {
+        await service.send({
+            channel, to, subject: 'Test', text: 'Private link', html: '<p>Private link</p>',
+            from: other, replyTo: other, cc: other, bcc: other, envelope: { from: other, to: other }
+        });
+    }
+    assert.deepEqual(messages.map(m => m.envelope.from), [
+        'accounts@example.com', 'orders@example.com', 'delivery@example.com', 'shop@example.com'
+    ]);
+    assert.match(messages[0].mime, /From: Accounts <accounts@example.com>/);
+    for (const { envelope, mime } of messages) {
+        assert.deepEqual(envelope.to, [to]);
+        assert.doesNotMatch(mime, /other@example\.com/);
+        assert.match(mime, /multipart\/alternative/);
+    }
+});
+
+test('a missing channel override inherits the common sender even if another channel has an override', async () => {
+    const sent = [];
+    const service = createMailer({
+        env: { ...env, EMAIL_FROM_ORDERS: 'orders@example.com' },
+        transport: () => ({
+            verify: async () => true,
+            async sendMail(mail) { sent.push(mail.from.address); return { accepted: [mail.to] }; }
+        })
+    });
+    for (const channel of ['orders', 'delivery', 'accounts']) {
+        await service.send({ channel, to: 'recipient@example.com' });
+    }
+    assert.deepEqual(sent, ['orders@example.com', 'shop@example.com', 'shop@example.com']);
+});
+
+test('invalid overrides and unknown or inherited channel names fail before any connection', async () => {
+    const to = 'recipient@example.com';
+    let attempts = 0;
+    const transport = () => { attempts++; };
+    for (const key of ['EMAIL_FROM_ACCOUNTS', 'EMAIL_FROM_ORDERS', 'EMAIL_FROM_DELIVERY']) {
+        for (const value of ['', ' ', 'missing-address', 'one@example.com,two@example.com',
+            'Store <shop@example.com>\r\nBcc: other@example.com', 'Store <one@example.com> <two@example.com>']) {
+            const service = createMailer({ env: { ...env, [key]: value }, transport });
+            assert.equal(await service.available(), false);
+            assert.equal(service.failure(), 'configuration');
+            await assert.rejects(() => service.send({ to }), /unavailable/);
+        }
+    }
+    const service = createMailer({ env, transport });
+    for (const channel of ['constructor', '__proto__', 'toString', 'other', 'ACCOUNTS', '', null, ['orders']]) {
+        await assert.rejects(() => service.send({ to, channel }), /channel/);
+    }
+    assert.equal(attempts, 0);
+});
+
+test('only Resend receives a stable per-message retry key without exposing account details', async () => {
+    const attemptId = require('node:crypto').randomUUID();
+    const mail = { to: 'example@example.com', channel: 'accounts', attemptId };
+    for (const host of ['smtp.resend.com', 'smtp.example.com']) {
+        const messages = [];
+        const service = createMailer({
+            env: {...env, SMTP_HOST:host}, transport: () => ({
+                verify: async () => true,
+                async sendMail(m) { messages.push(m); return {accepted:[m.to]}; }
+            })
+        });
+        await service.send(mail);
+        await service.send(mail);
+        await service.send({...mail, attemptId:'bad\r\nBcc: extra@example.com'});
+        const expected = host==='smtp.resend.com' ? {'Resend-Idempotency-Key':attemptId} : undefined;
+        assert.deepEqual(messages.map(m=>m.headers),[expected,expected,undefined]);
     }
 });
 
@@ -106,11 +200,12 @@ test('CLI preflight rejects incomplete configuration without exposing values or 
     assert.doesNotMatch(result.stderr + result.stdout, /private-test-value/);
 });
 
-test('accounts, order receipts and tracking use the same sender and the correct registered address', async t => {
+test('accounts, receipts and tracking use the right senders and the correct registered address', async t => {
     const sent = [];
     const results = [];
     const service = createMailer({
-        env, transport: () => ({
+        env: { ...env, EMAIL_FROM_ACCOUNTS: 'accounts@example.com', EMAIL_FROM_ORDERS: 'orders@example.com',
+            EMAIL_FROM_DELIVERY: 'delivery@example.com' }, transport: () => ({
             verify: async () => true,
             async sendMail(message) { sent.push(message); return { accepted: [message.to] }; }
         })
@@ -152,11 +247,28 @@ test('accounts, order receipts and tracking use the same sender and the correct 
     await require('../src/services/trackingNotice').notify(order, 'scheduled');
     assert.equal(sent.length, 4);
     assert.deepEqual(results, ['email']);
-    assert.ok(sent.every(m => m.from.address === 'shop@example.com' && m.to === 'account@example.com'));
+    assert.ok(sent.every(m => m.to === 'account@example.com'));
+    assert.deepEqual(sent.map(m=>m.from.address),['accounts@example.com','accounts@example.com','orders@example.com','delivery@example.com']);
     assert.ok(sent.slice(2).every(m => m.text.includes('https://store.example.com/track-order?order=UNI-261226-0001')));
     const guest = { ...order, id: 'guest-order', user_id: null, guest_email: 'guest@example.com' };
     await notifications.sendOrderConfirmation(guest, [{ productName: 'Test', price: 10, quantity: 1 }]);
     await require('../src/services/trackingNotice').notify(guest, 'scheduled');
     assert.deepEqual(sent.slice(4).map(m => m.to), ['guest@example.com', 'guest@example.com']);
     assert.deepEqual(results, ['email', 'email']);
+    const pickup = { ...guest, fulfilment:'pickup', currency:'XCG' };
+    await notifications.sendOrderConfirmation(pickup, []);
+    assert.match(sent.at(-1).html, /Wait for confirmation/);
+    assert.doesNotMatch(sent.at(-1).text, /Delivery Address/);
+    const tracking = require('../src/services/trackingNotice');
+    await tracking.notify(pickup,'paid');
+    await tracking.notify(pickup,'constructor');
+    assert.equal(sent.length,7);
+    await tracking.notify({...pickup,payment_status:'paid'},'paid');
+    assert.equal(sent.at(-1).from.address,'orders@example.com');
+    assert.match(sent.at(-1).text,/XCG 15\.00/);
+    await tracking.notify(pickup,'processing');
+    assert.match(sent.at(-1).text,/preparando/);
+    await tracking.notify(pickup,'delivered');
+    assert.match(sent.at(-1).text,/Recogiste/);
+    assert.equal(sent.at(-1).from.address,'delivery@example.com');
 });
