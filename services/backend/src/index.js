@@ -93,7 +93,9 @@ app.use(cors({
 // Rate limiting
 const limiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 100, // limit each IP to 100 requests per windowMs
+    // Behind Cloudflare and Coolify many shoppers can share one client IP here,
+    // and each page view makes several calls. Sign-in, coupons and mail keep their own limits.
+    max: 1000,
     message: { error: 'Too many requests, please try again later.' },
     standardHeaders: true,
     legacyHeaders: false,

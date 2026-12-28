@@ -4,6 +4,7 @@ import { Fragment, useState, useMemo } from 'react'
 import { useProductsByCategory, useCategory } from '../hooks/useProducts'
 import QuickViewModal from '../components/QuickViewModal'
 import { normalizeBraColor } from '../utils/braFilters'
+import { braStyle } from '../data/braStyles'
 import { braCard, braListing, groupLabel, readBraFilters, writeBraFilters } from './braListing'
 import './BraFilters.css'
 
@@ -94,15 +95,16 @@ function CategoryListing({ category }) {
 
   // Build data structure similar to old format for compatibility
   const data = useMemo(() => {
+    const products = productsData?.products || []
     return {
       title: categoryData?.name || ({bras:'Bras', panties:'Panties', shapewear:'Shapewear'})[category],
       description: categoryData?.description,
       breadcrumb: categoryData?.breadcrumb,
       filterType: categoryData?.filterType,
       filters: categoryData?.filters || ['All'],
-      products: productsData?.products || []
+      products: isBras ? products.map(p => ({ ...p, style: braStyle(p) })) : products
     }
-  }, [categoryData, productsData])
+  }, [categoryData, productsData, category, isBras])
 
   const styleOptions = distinct(data.products, 'style')
   const colorOptions = distinct(data.products, 'color')

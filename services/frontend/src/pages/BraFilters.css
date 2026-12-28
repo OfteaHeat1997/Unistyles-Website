@@ -1,21 +1,21 @@
-.bra-catalog .bra-filters {
+.garment-catalog .bra-filters {
   display: grid;
   gap: 16px;
   margin-bottom: 20px;
 }
 
-.bra-catalog .bra-filters label,
+.garment-catalog .bra-filters label,
 .bra-catalog .sidebar summary {
   font: 600 14px var(--font-body);
   color: var(--charcoal);
 }
 
-.bra-catalog .bra-filters label {
+.garment-catalog .bra-filters label {
   min-width: 0;
 }
 
-.bra-catalog .bra-filters select,
-.bra-catalog .bra-filters input[type="search"] {
+.garment-catalog .bra-filters select,
+.garment-catalog .bra-filters input[type="search"] {
   display: block;
   width: 100%;
   min-width: 0;
@@ -30,7 +30,7 @@
   text-overflow: ellipsis;
 }
 
-.bra-catalog .bra-filters :is(select, input):focus-visible,
+.garment-catalog .bra-filters :is(select, input):focus-visible,
 .bra-catalog .sidebar summary:focus-visible {
   outline: 2px solid var(--teal);
   outline-offset: 2px;
