@@ -4,7 +4,8 @@ import { changeBraVariant, coverColor, initialBraVariant } from '../utils/braGal
 import { availableBraVariants, compareSizes, normalizeBraColor, soldOutBraColors } from '../utils/braFilters'
 import ProductImage from '../components/ProductImage'
 import { useLocation, useParams, useSearchParams, Link } from 'react-router-dom'
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useProduct, useProductsByCategory } from '../hooks/useProducts'
 import { cartStore } from '../stores/cartStore'
 import { getProductInquiryUrl } from '../utils/whatsapp'
@@ -18,6 +19,28 @@ const swatches = {
 
 const optionsOf = value => String(value || '').split(/[,;|]/).map(s => s.trim()).filter(Boolean)
 
+// Phone only: keeps the choice and Add to Cart in reach while the main button is off screen.
+function BuyBar({ target, choice, price, onAdd, onChange, disabled, label, whatsapp }) {
+  const [hidden, setHidden] = useState(true)
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setHidden(entry.isIntersecting))
+    observer.observe(target.current)
+    return () => observer.disconnect()
+  }, [target])
+  if (hidden) return null
+  // Rendered in body: an animated page wrapper would trap position: fixed.
+  return createPortal(<div className="buy-bar" role="region" aria-label="Buy this product">
+    <button type="button" className="buy-bar-choice" onClick={onChange}>
+      <strong>XCG {price}</strong>
+      <span>{choice ? <>{choice} · <u>Change</u></> : <u>See options</u>}</span>
+    </button>
+    <button type="button" className="btn-shop" onClick={onAdd} disabled={disabled}>{label}</button>
+    <a className="buy-bar-chat" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label="Ask about this product on WhatsApp">
+      <i className="fab fa-whatsapp" aria-hidden="true" />
+    </a>
+  </div>, document.body)
+}
+
 function Product() {
   const { id } = useParams()
   return <ProductDetail key={id} id={id} />
@@ -27,6 +50,8 @@ function ProductDetail({ id }) {
   const { chat } = useStoreContact()
   const [filters, setFilters] = useSearchParams()
   const [otherSize, setOtherSize] = useState('')
+  const buyRef = useRef(null)
+  const optionsRef = useRef(null)
   const [otherColor, setOtherColor] = useState('')
   const [selectionNotice, setSelectionNotice] = useState('')
   const [quantity, setQuantity] = useState(1)
@@ -169,8 +194,8 @@ function ProductDetail({ id }) {
     )
   }
 
-  // The legacy fragrance import filled every missing gender with 'unisex'.
-  const displayGender = categorySlug === 'colonias' && /^unisex$/i.test(product.gender?.trim()) ? null : product.gender
+  // The legacy import filled every missing gender with 'unisex', bras included.
+  const displayGender = /^unisex$/i.test(product.gender?.trim()) ? null : product.gender
   const garment = ['panties', 'shapewear'].includes(categorySlug)
   const others = !isBra ? (product.variants || []).filter(v => v?.inStock && v.stockQuantity > 0) : []
   const sizes = isBra ? [...new Set(braVariants
@@ -331,6 +356,7 @@ function ProductDetail({ id }) {
               )}
 
               {/* Size Selection */}
+              <span ref={optionsRef} />
               {sizes.length > 0 && (
                 <div style={{ marginBottom: '25px' }}>
                   <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '10px' }}>
@@ -425,7 +451,7 @@ function ProductDetail({ id }) {
               {added && reserved > 0 && <p role="status">Added to cart · {reserved} in cart. <Link to="/checkout">View checkout</Link></p>}
               {missingOption && !unavailable && <p role="status">Choose an available option or <Link to="/contact">ask us to confirm the size</Link>.</p>}
               {/* Action Buttons */}
-              <div style={{ display: 'flex', gap: '15px', marginBottom: '30px', flexWrap: 'wrap' }}>
+              <div ref={buyRef} style={{ display: 'flex', gap: '15px', marginBottom: '30px', flexWrap: 'wrap' }}>
                 <button
                   className="btn-shop"
                   style={{ flex: '1 1 200px', opacity: unavailable ? 0.5 : 1 }}
@@ -510,6 +536,11 @@ function ProductDetail({ id }) {
               </div>
             </div>
           </div>
+
+          {!unavailable && !pricePending && <BuyBar target={buyRef} price={price} whatsapp={whatsappUrl} disabled={!canAdd} onAdd={handleAddToCart}
+            choice={[selectedSize, selectedColor].filter(Boolean).join(' · ')}
+            onChange={() => optionsRef.current.scrollIntoView({ block: 'center' })}
+            label={adding ? 'Adding…' : added && reserved > 0 ? 'Added ✓' : missingOption ? 'Choose options' : maxQuantity === 0 ? 'All in cart' : 'Add to Cart'} />}
 
           {/* Reviews Section */}
           <div id="reviews" style={{ marginTop: '80px', scrollMarginTop: '120px' }}>

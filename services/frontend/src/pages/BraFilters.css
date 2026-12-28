@@ -162,3 +162,39 @@
     overflow-wrap: anywhere;
   }
 }
+
+.garment-catalog .applied-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.garment-catalog .applied-filters button:not(.clear-filters) {
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: 500 13px var(--font-body);
+  color: var(--dark);
+  background: var(--white);
+  cursor: pointer;
+}
+
+.garment-catalog .applied-filters button:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.garment-catalog .extra-filters > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font: 600 14px var(--font-body);
+  color: var(--charcoal);
+}
+
+@media (min-width: 851px) {
+  .garment-catalog:not(.bra-catalog) .extra-filters[open] > summary {
+    display: none;
+  }
+}
