@@ -9,7 +9,7 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const db = require('../utils/db');
 
 const { getFreeShippingThreshold, deliveryCost } = require('../services/delivery');
-const { zoneAt, runs } = require('../services/fulfilment');
+const { zoneAt, runs, activeZones, matchingZone, bookableAreas } = require('../services/fulfilment');
 
 async function dispatchPolicy() {
     const { rows: [row] } = await db.query("SELECT value FROM settings WHERE key='dispatch_policy'");
@@ -18,11 +18,11 @@ async function dispatchPolicy() {
 }
 
 router.post('/quote', asyncHandler(async(req,res)=>{
-    const zone = await zoneAt(req.body);
-    const windows = await runs();
-    const policy=await dispatchPolicy();
+    const [zones, windows, policy] = await Promise.all([activeZones(), runs(), dispatchPolicy()]);
+    const zone = matchingZone(req.body || {}, zones);
+    const homeDeliveryAvailable = bookableAreas(zones, windows).size > 0;
     const coordinatePickup=!(await db.query("SELECT 1 FROM delivery_runs WHERE area='pickup' LIMIT 1")).rowCount;
-    res.set('Cache-Control','no-store').json({zone,policy,coordinatePickup, runs:windows.filter(r=>r.area==='pickup'||r.area===zone?.slug),
+    res.set('Cache-Control','no-store').json({zone,policy,coordinatePickup,homeDeliveryAvailable, runs:windows.filter(r=>r.area==='pickup'||r.area===zone?.slug),
         threshold:await getFreeShippingThreshold(db)});
 }));
 
@@ -33,22 +33,19 @@ router.getFreeShippingThreshold = (client = db) => getFreeShippingThreshold(clie
 // Returns every active zone + the global free-shipping threshold.
 // ===========================================
 router.get('/zones', asyncHandler(async (req, res) => {
-    const [zonesResult, threshold] = await Promise.all([
-        db.query(
-            `SELECT id, slug, name, fee, free_enabled, free_threshold, estimated_days, color, sort_order, neighborhoods
-             FROM delivery_zones
-             WHERE is_active = true AND (slug IN ('near','far','bandabou') OR slug LIKE 'custom-%')
-             ORDER BY sort_order ASC, id ASC`
-        ),
-        getFreeShippingThreshold(db)
+    const [zones, threshold, windows, policy] = await Promise.all([
+        activeZones(), getFreeShippingThreshold(db), runs(), dispatchPolicy()
     ]);
+    const bookable = bookableAreas(zones, windows);
 
     res.set('Cache-Control', 'no-store').json({
-        policy:await dispatchPolicy(),
+        policy,
+        homeDeliveryAvailable: bookable.size > 0,
         freeShippingThreshold: threshold,
-        zones: zonesResult.rows.map(z => ({
+        zones: zones.map(z => ({
             id: z.id,
             slug: z.slug,
+            bookable: bookable.has(z.slug),
             name: z.name,
             fee: parseFloat(z.fee),
             freeThreshold: z.free_enabled ? threshold : null,

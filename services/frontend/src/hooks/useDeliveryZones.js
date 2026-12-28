@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { deliveryMinimum, homeDeliveryOpen } from '../utils/deliveryAvailability.js'
 
 const FALLBACK = { freeShippingThreshold: null, zones: [] }
 
@@ -62,6 +63,8 @@ export function useDeliveryZones({ verifyOnMount = false } = {}) {
   return {
     policy: payload.policy,
     zones: payload.zones,
+    homeDeliveryAvailable: homeDeliveryOpen(payload),
+    deliveryMinimum: error ? null : deliveryMinimum(payload),
     freeShippingThreshold: payload.freeShippingThreshold,
     allAreas,
     findZoneByArea,
