@@ -1,0 +1,15 @@
+{
+  "installCommand": "npm --prefix services/frontend ci --include=dev",
+  "buildCommand": "npm --prefix services/frontend run build",
+  "outputDirectory": "services/frontend/dist",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://api.unistylescuracao.com/api/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
