@@ -47,3 +47,15 @@ body:has(.bh-dialog[open]) { overflow: hidden; }
   .bh-viewer .bh-strip { display: none; }
   .bh-viewer .bh-frame img { height: calc(94dvh - 72px); }
 }
+.buy-bar { display: none; }
+@media (max-width: 768px) {
+  .buy-bar { position: fixed; inset: auto 0 0; z-index: 900; display: flex; align-items: center; gap: 12px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--white); border-top: 1px solid var(--border); }
+  .buy-bar .btn-shop { flex: 1; min-height: 48px; margin: 0; padding: 10px 12px; }
+  .buy-bar .btn-shop:disabled { opacity: .5; }
+  .buy-bar-choice { flex: 0 1 38%; min-width: 0; padding: 0; border: 0; background: none; font: 400 13px/1.5 var(--font-body); color: var(--charcoal); text-align: left; cursor: pointer; }
+  .buy-bar-choice strong, .buy-bar-choice span { display: block; }
+  .buy-bar-choice strong { font-size: 16px; color: var(--dark); }
+  body:has(.buy-bar) { padding-bottom: 76px; }
+  body:has(.buy-bar) .whatsapp-float { display: none; }
+  .buy-bar-chat { display: grid; place-items: center; flex: 0 0 48px; height: 48px; border-radius: 50%; background: #1B4D4F; color: var(--white); font-size: 24px; text-decoration: none; }
+}

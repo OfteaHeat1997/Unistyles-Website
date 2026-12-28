@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { accountRequest } from '../utils/api'
 import { useAuth } from '../contexts/AuthContext'
+import { useAccountAvailability } from '../hooks/useAccountAvailability'
 
 export default function AccountLink({ reset = false }) {
   const [params, setParams] = useSearchParams()
   const token = params.get('token')?.trim()
   const { isAuthenticated, retrySession, logout, loading } = useAuth()
+  const canSend = useAccountAvailability(reset ? 'recovery' : 'register')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState(false)
@@ -65,10 +67,11 @@ export default function AccountLink({ reset = false }) {
         {error && <p role="alert">{error}</p>}
         <button className="btn-shop" disabled={busy}>{busy ? 'Please wait…' : title}</button>
       </form>}
-    {reset && !done && <Link to="/forgot-password">Request another link</Link>}
+    {reset && !done && canSend && <Link to="/forgot-password">Request another link</Link>}
+    {!done && !canSend && (error || !token) && <p role="status">New email links are temporarily unavailable. Try again later.</p>}
     {loading ? <p role="status">Checking your session…</p> : isAuthenticated ? <>
       <Link to="/profile">Go to your account</Link>
       <button type="button" className="btn-small" onClick={logout}>Sign out to use another account</button>
-    </> : <Link to="/login">{!reset && error ? 'Sign in to request a new verification email' : 'Sign in'}</Link>}
+    </> : <Link to="/login">{!reset && error && canSend ? 'Sign in to request a new verification email' : 'Sign in'}</Link>}
   </section>
 }

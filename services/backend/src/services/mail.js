@@ -2,6 +2,12 @@
 // Run inside the configured backend container: node src/services/mail.js --verify
 const nodemailer = require('nodemailer');
 
+const senderKeys = {
+    accounts: 'EMAIL_FROM_ACCOUNTS',
+    orders: 'EMAIL_FROM_ORDERS',
+    delivery: 'EMAIL_FROM_DELIVERY'
+};
+
 // Transactional messages contain private links. Never expand a list of recipients.
 function singleMailbox(address) {
     return typeof address === 'string' && address.length <= 254 &&
@@ -19,27 +25,38 @@ function originFor(env) {
     } catch { return null; }
 }
 
+// One explicit sender, either a bare address or a display name and address.
+function sender(value) {
+    if (typeof value !== 'string' || /[\r\n]/.test(value)) return null;
+    const match = /^(?:([^<>,;]+)\s*<([^<>]+)>|([^<>]+))$/.exec(value.trim());
+    const address = match?.[2] || match?.[3];
+    if (!singleMailbox(address)) return null;
+    return { name: match[1]?.trim() || '', address };
+}
+
 function configuration(env) {
     const host = env.SMTP_HOST?.trim();
     const portText = env.SMTP_PORT?.trim();
     const port = Number(portText);
     const user = env.SMTP_USER?.trim();
     const pass = env.SMTP_PASSWORD;
-    const from = env.EMAIL_FROM?.trim();
+    const from = sender(env.EMAIL_FROM);
     const origin = originFor(env);
     if (!origin || !host || !/^[a-z0-9][a-z0-9.-]*$/i.test(host) ||
         !/^\d{1,5}$/.test(portText) || port < 1 || port > 65535 ||
-        !user || !pass?.trim() || !from || /[\r\n]/.test(env.EMAIL_FROM)) return null;
+        !user || !pass?.trim() || !from) return null;
 
-    // One explicit sender, either a bare address or a display name and address.
-    const match = /^(?:([^<>,;]+)\s*<([^<>]+)>|([^<>]+))$/.exec(from);
-    const address = match?.[2] || match?.[3];
-    if (!singleMailbox(address)) return null;
+    // Only missing settings inherit the default. Reject explicit malformed overrides.
+    const senders = {};
+    for (const [channel, key] of Object.entries(senderKeys)) {
+        senders[channel] = env[key] === undefined ? from : sender(env[key]);
+        if (!senders[channel]) return null;
+    }
     return {
-        from: { name: match[1]?.trim() || '', address },
+        from, senders,
         options: {
             host, port, secure: port === 465, requireTLS: port !== 465,
-            auth: { user, pass },
+            auth: { user, pass }, forceAuth: true,
             tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2', servername: host },
             dnsTimeout: 4000, connectionTimeout: 5000, greetingTimeout: 4000, socketTimeout: 10000,
             disableFileAccess: true, disableUrlAccess: true
@@ -96,11 +113,22 @@ function createMailer({ env = process.env, transport = opts => nodemailer.create
         return pending;
     }
 
-    async function send({ to, subject, text, html }) {
+    async function send({ channel, to, subject, text, html, attemptId }) {
+        if (channel !== undefined && (typeof channel !== 'string' || !Object.hasOwn(senderKeys, channel))) {
+            throw new Error('Invalid email channel.');
+        }
         if (!singleMailbox(to)) throw new Error('A single recipient address is required.');
         if (!await available()) throw new Error('Email service unavailable.');
         try {
-            const result = await client.sendMail({ from: config.from, to, subject, text, html });
+            const from = channel === undefined ? config.from : config.senders[channel];
+            // Only reuse a server-generated identifier for retries of the same
+            // message. Neither the user's address nor a private link belongs here.
+            const message = { from, to, subject, text, html };
+            if (config.options.host.toLowerCase() === 'smtp.resend.com' &&
+                typeof attemptId === 'string' && /^[a-f0-9-]{36}$/i.test(attemptId)) {
+                message.headers = { 'Resend-Idempotency-Key': attemptId };
+            }
+            const result = await client.sendMail(message);
             if (!result?.accepted?.length) throw new Error('Rejected');
         } catch (error) {
             // A rejected recipient does not imply a global outage.

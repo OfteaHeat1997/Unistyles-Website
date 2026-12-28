@@ -135,7 +135,7 @@ async function reconcile(transactionId, io) {
         ) SELECT * FROM changed`, [transactionId, paymentStatus]);
     if (!order) return;
     io?.to('order:' + order.id).emit('payment-update', { orderId: order.id, status: paymentStatus });
-    if (paymentStatus === 'paid') require('../services/trackingNotice').notify(order,'confirmed').catch(()=>console.warn('Payment notification failed'));
+    if (paymentStatus === 'paid') require('../services/trackingNotice').notify(order,'paid').catch(()=>console.warn('Payment notification failed'));
 }
 
 router.post('/sentoo/webhook', async (req, res) => {

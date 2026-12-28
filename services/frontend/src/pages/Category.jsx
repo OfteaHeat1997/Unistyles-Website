@@ -1,6 +1,6 @@
 import ProductImage from '../components/ProductImage'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Fragment, useState, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { useProductsByCategory, useCategory } from '../hooks/useProducts'
 import QuickViewModal from '../components/QuickViewModal'
 import { normalizeBraColor } from '../utils/braFilters'
@@ -68,7 +68,8 @@ const brandOf = product => typeof product.brand === 'object' ? product.brand?.na
 
 function CategoryListing({ category }) {
   const isBras = category === 'bras'
-  const ExtraFilters = isBras ? 'details' : Fragment
+  // Bras keep the extra filters folded. Other garments fold them only on small screens.
+  const [extraOpen] = useState(() => !isBras && window.matchMedia('(min-width: 851px)').matches)
   const [params, setParams] = useSearchParams()
   const [view, setView] = useState('grid')
   const filters = useMemo(() => readBraFilters(params), [params])
@@ -129,6 +130,16 @@ function CategoryListing({ category }) {
   function clearFilters() {
     applyFilters({})
   }
+  const appliedFilters = [
+    reference && ['Ref. ' + reference, { reference: '' }],
+    group && [groupLabel(group), { group: '' }],
+    braSize && ['Size ' + braSize, { size: '' }],
+    braColor && [braColor, { color: '' }],
+    ...selectedStyles.map(v => [v, { style: selectedStyles.filter(s => s !== v) }]),
+    ...selectedBrands.map(v => [v, { brand: selectedBrands.filter(b => b !== v) }]),
+    priceMin !== '' && ['From XCG ' + priceMin, { min: '' }],
+    priceMax !== '' && ['Up to XCG ' + priceMax, { max: '' }]
+  ].filter(Boolean)
   const sortedProducts = useMemo(() => {
     let products = data.products
     if (!isBras) {
@@ -289,8 +300,8 @@ function CategoryListing({ category }) {
               </select></label>}
             </div>
           )}
-          <ExtraFilters>
-            {isBras && <summary>More filters{selectedBrands.length || selectedStyles.length || priceMin || priceMax ? ' •' : ''}</summary>}
+          <details className="extra-filters" open={extraOpen}>
+            <summary>More filters{selectedBrands.length || selectedStyles.length || priceMin || priceMax ? ' •' : ''}</summary>
             {styleOptions.length > 0 && <div className="filter-group"><h4>Style</h4>
               {styleOptions.map(style => <label className="filter-option" key={style}>
                 <input type="checkbox" checked={selectedStyles.includes(style)} onChange={() => toggleOption('style', style)} />
@@ -350,7 +361,7 @@ function CategoryListing({ category }) {
               ) : null}
             </div>
           </div>
-          </ExtraFilters>
+          </details>
         </aside>
 
         <section className="main-content" aria-label="Products">
@@ -380,6 +391,11 @@ function CategoryListing({ category }) {
               </div>
             </div>
           </div>
+          {appliedFilters.length > 0 && <div className="applied-filters" role="group" aria-label="Applied filters">
+            {appliedFilters.map(([label, change]) => <button type="button" key={label} aria-label={'Remove filter ' + label}
+              onClick={() => updateFilters(change)}>{label} <span aria-hidden="true">×</span></button>)}
+            <button type="button" className="clear-filters" onClick={clearFilters}>Clear All</button>
+          </div>}
           {!isLoading && !loadFailed && !filteredProducts.length && <p className="bra-no-results">
             No products match these filters. <button className="clear-filters" onClick={clearFilters}>Clear All</button>
           </p>}

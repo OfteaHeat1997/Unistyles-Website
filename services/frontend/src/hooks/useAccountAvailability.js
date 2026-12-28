@@ -12,6 +12,6 @@ export function useAccountAvailability(feature) {
     refetchInterval: 60000,
     retry: false
   })
-  // Only an explicit false blocks the form. Transient errors remain retryable.
-  return data?.[feature] !== false
+  // Sign-in works without mail. Only offer email actions once the API is ready.
+  return feature === 'signIn' ? data?.signIn !== false : data?.[feature] === true
 }

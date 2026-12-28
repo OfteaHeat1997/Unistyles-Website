@@ -12,9 +12,9 @@ export default function Terms() {
       <h2>2. Products & Pricing</h2>
       <p>All prices are in Caribbean guilders (XCG). We reserve the right to correct pricing errors. Product photos are representative and colours may vary slightly. Please check the reference, size and colour before ordering.</p>
       <h2>3. Orders & Payment</h2>
-      <p>Review your order total and select an available payment method at checkout. Delivery requires verified payment. Cash is available for coordinated pickup. Confirm your appointment using the private tracking link.</p>
+      <p>Review your order total and select an available payment method at checkout. Delivery requires verified payment. Cash is available for pickup. For pickup by appointment, agree on a time with the store and wait for confirmation before collecting your order.</p>
       <h2>4. Delivery</h2>
-      <p>Delivery fees and free delivery minimums vary by area in Curaçao. Check <Link to="/shipping">Shipping & Delivery</Link> for the available zones and estimated delivery times. The checkout uses the delivery location and the subtotal after discounts to calculate the fee.</p>
+      <p>See <Link to="/shipping">Shipping & Delivery</Link> for reference rates in Curaçao. Home delivery depends on coverage and available time slots. Checkout uses your location and subtotal after discounts to calculate the fee when delivery is available.</p>
       <h2>5. Returns & Exchanges</h2>
       <p><Returns /></p>
       <h2>6. Privacy</h2>

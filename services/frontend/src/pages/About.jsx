@@ -90,7 +90,7 @@ function About() {
                 </svg>
               </div>
               <h3>Delivery in Curaçao</h3>
-              <p>Check <Link to="/shipping">delivery fees and free delivery minimums</Link> for your area.</p>
+              <p>Check <Link to="/shipping">pickup options and delivery rates</Link> for your area.</p>
             </div>
             <div className="value-card">
               <div className="value-icon">

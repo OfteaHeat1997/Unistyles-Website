@@ -4,6 +4,7 @@
 // ===========================================
 
 const mail = require('../services/mail');
+const { randomUUID } = require('node:crypto');
 const whatsapp = require('../services/whatsapp');
 
 /**
@@ -58,12 +59,21 @@ async function sendOrderConfirmation(order, items) {
     if (!toEmail) return;
     const address = typeof order.shipping_address === 'string' ? JSON.parse(order.shipping_address) : order.shipping_address;
     const tracking = mail.publicOrigin() + require('../middleware/orderAccess').privateLink(order);
+    const pickup = order.fulfilment === 'pickup';
+    const method = pickup ? 'Pickup' : 'Delivery';
+    const instructions = pickup
+        ? 'Wait for confirmation that your order is ready before coming to the store.'
+        : 'Check your order for the latest delivery arrangements.';
+    const destination = [address?.street, pickup ? null : address?.area, address?.city]
+        .filter(Boolean).join(', ');
 
     const itemsList = items.map(item =>
         `- ${lineLabel(item)} x${item.quantity} - XCG ${(item.price * item.quantity).toFixed(2)}`
     ).join('\n');
 
     const mailOptions = {
+        channel: 'orders',
+        attemptId: randomUUID(),
         to: toEmail,
         subject: `Order Received - ${order.order_number}`,
         text: `
@@ -71,7 +81,7 @@ Thank you for your order!
 
 Order Number: ${order.order_number}
 Status: ${order.status}
-Track delivery: ${tracking}
+View order: ${tracking}
 Payment Method: ${order.payment_method}
 Payment status: ${order.payment_status}
 
@@ -79,17 +89,14 @@ Items:
 ${itemsList}
 
 Subtotal: XCG ${parseFloat(order.subtotal).toFixed(2)}
-Delivery: XCG ${parseFloat(order.delivery_fee).toFixed(2)}
+${method}: XCG ${parseFloat(order.delivery_fee).toFixed(2)}
 Discount: XCG ${Number(order.discount || 0).toFixed(2)}
 Total: XCG ${parseFloat(order.total).toFixed(2)}
 
-Delivery Address:
-${address.name}
-${address.street}
-${address.area || ''}
-${address.city}
+${method}: ${destination}
+${instructions}
 
-${order.delivery_date ? `Delivery Date: ${order.delivery_date}` : ''}
+${order.delivery_date ? `${method} date: ${order.delivery_date}` : ''}
 ${order.delivery_time_slot ? `Time Slot: ${order.delivery_time_slot}` : ''}
 
 If you have any questions, contact us via WhatsApp: ${WHATSAPP_NUMBER}
@@ -118,7 +125,9 @@ Thank you for shopping with Unistyles!
         <h2>Thank you for your order!</h2>
         <div class="order-box">
             <p><strong>Order Number:</strong> ${order.order_number}</p>
-            <p><a href="${tracking}">Track delivery and payment</a></p>
+            <p><a href="${tracking}">View your order and payment</a></p>
+            <p><strong>${method}</strong> · ${escapeHtml(destination)}</p>
+            <p>${instructions}</p>
             <p><strong>Payment Method:</strong> ${order.payment_method}</p>
             <p><strong>Payment status:</strong> ${order.payment_status}</p>
             <hr>
@@ -128,7 +137,7 @@ Thank you for shopping with Unistyles!
             `).join('')}
             <hr>
             <p>Subtotal: XCG ${parseFloat(order.subtotal).toFixed(2)}</p>
-            <p>Delivery: XCG ${parseFloat(order.delivery_fee).toFixed(2)}</p>
+            <p>${method}: XCG ${parseFloat(order.delivery_fee).toFixed(2)}</p>
             <p>Discount: XCG ${Number(order.discount || 0).toFixed(2)}</p>
             <p class="total">Total: XCG ${parseFloat(order.total).toFixed(2)}</p>
         </div>
@@ -155,6 +164,8 @@ Thank you for shopping with Unistyles!
  */
 async function sendPasswordResetEmail(user, resetUrl) {
     const mailOptions = {
+        channel: 'accounts',
+        attemptId: randomUUID(),
         to: user.email,
         subject: 'Reset Your Password - Unistyles',
         text: 'Reset your password within 15 minutes: ' + resetUrl + '\nIf you did not request this, ignore this email.',
@@ -186,6 +197,8 @@ async function sendPasswordResetEmail(user, resetUrl) {
  */
 async function sendVerificationEmail(user, verifyUrl) {
     const mailOptions = {
+        channel: 'accounts',
+        attemptId: randomUUID(),
         to: user.email,
         subject: 'Verify Your Email - Unistyles',
         text: 'Verify your email within 7 days: ' + verifyUrl,
@@ -244,7 +257,7 @@ ${itemsList}
 👤 *Cliente:* ${order.guest_name || shippingAddress.name || 'Registered User'}
 📞 *Teléfono:* ${order.guest_phone || shippingAddress.phone || 'Check account'}
 
-📍 *Entregar en:*
+📍 *${order.fulfilment === 'pickup' ? 'Recogida en tienda' : 'Entregar en'}:*
 ${shippingAddress.street}
 ${shippingAddress.area || ''}
 ${shippingAddress.city}
