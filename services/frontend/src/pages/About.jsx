@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { studio } from '../services/homeContent'
 import ProductImage from '../components/ProductImage'
 import { usePage, useHomepage, useBrands } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
@@ -30,8 +31,8 @@ function About() {
         <div className="about-hero-overlay"></div>
         <div className="about-hero-content">
           <span className="about-tagline">UniStyles · Curaçao</span>
-          <h1>{page?.title || 'About UniStyles'}</h1>
-          <p>{page?.excerpt || 'Lingerie, beauty and accessories for everyday life in Curaçao.'}</p>
+          <h1 {...studio('pages', page?.id, 'title')}>{page?.title || 'About UniStyles'}</h1>
+          <p {...studio('pages', page?.id, 'excerpt')}>{page?.excerpt || 'Lingerie, beauty and accessories for everyday life in Curaçao.'}</p>
         </div>
       </section>
 
@@ -39,7 +40,7 @@ function About() {
       <section className="about-mission">
         <div className="about-container">
           <div className="mission-grid">
-            <div className="mission-text">
+            <div className="mission-text" {...studio('pages', page?.id, 'content')}>
               <span className="section-label">Our collection</span>
               <h2>{copy?.heading || 'Start with the fit'}</h2>
               {copy ? copy.paragraphs.map((text, i) => <p key={i}>{text}</p>) : <>

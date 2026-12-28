@@ -1,3 +1,5 @@
+import PageContent from '../components/PageContent'
+import { studio } from '../services/homeContent'
 import { usePage } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { Link } from 'react-router-dom'
@@ -23,15 +25,16 @@ export default function FAQ() {
   return (
     <section className="store-info store-faq">
       <Link to="/">Home</Link>
-      <h1>{page?.title || 'Frequently Asked Questions'}</h1>
+      <h1 {...studio('pages', page?.id, 'title')}>{page?.title || 'Frequently Asked Questions'}</h1>
       {questions.map(([question, answer]) => (
         <details key={question} name="store-faq">
           <summary>{question}</summary>
           <p>{answer}</p>
         </details>
       ))}
+      <PageContent page={page} />
       <aside>
-        <h2>{page?.excerpt || 'Still have questions?'}</h2>
+        <h2 {...studio('pages', page?.id, 'excerpt')}>{page?.excerpt || 'Still have questions?'}</h2>
         <a href={getGeneralQuestionUrl(chat)} className="btn-whatsapp" target="_blank" rel="noopener noreferrer">
           Chat on WhatsApp
         </a>

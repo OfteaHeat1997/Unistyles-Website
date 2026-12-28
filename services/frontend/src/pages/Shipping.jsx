@@ -1,5 +1,7 @@
 import DeliveryMap from '../components/DeliveryMap'
 import { Link } from 'react-router-dom'
+import PageContent from '../components/PageContent'
+import { studio } from '../services/homeContent'
 import { usePage } from '../hooks/useProducts'
 import { useStoreContact } from '../hooks/useStoreContact'
 import { getGeneralQuestionUrl } from '../utils/whatsapp'
@@ -24,7 +26,7 @@ function Shipping() {
 
       <section style={{ padding: '60px 0' }}>
         <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '0 20px' }}>
-          <h1 style={{ fontFamily: "'Playfair Display', serif", fontSize: '32px', marginBottom: '10px', textAlign: 'center' }}>
+          <h1 {...studio('pages', page?.id, 'title')} style={{ fontFamily: "'Playfair Display', serif", fontSize: '32px', marginBottom: '10px', textAlign: 'center' }}>
             {page?.title || 'Shipping & Delivery'}
           </h1>
           <p style={{ textAlign: 'center', color: 'var(--dark-warmth)', marginBottom: '40px', maxWidth: '600px', margin: '0 auto 40px' }}>
@@ -44,6 +46,7 @@ function Shipping() {
             <p style={{ color: 'rgba(255,255,255,0.7)' }}>After discounts. Check your zone below and confirm your pin at checkout.</p>
           </div>}
 
+          <PageContent page={page} />
           <DeliveryMap />
           {/* Delivery Zones */}
           <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: '24px', marginBottom: '25px' }}>

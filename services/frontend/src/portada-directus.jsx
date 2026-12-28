@@ -5,6 +5,11 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query'
 import { apply, setAttr } from '@directus/visual-editing'
 import Home from './pages/Home'
+import About from './pages/About'
+import Contact from './pages/Contact'
+import FAQ from './pages/FAQ'
+import Shipping from './pages/Shipping'
+const screens = {home: Home, about: About, contact: Contact, faq: FAQ, shipping: Shipping}
 import { directusConfig } from './services/directusService'
 import './storefront.css'
 import './index.css'
@@ -38,8 +43,13 @@ function Preview() {
   }, [fetching])
 
   // No link in the preview can navigate to a customer account or checkout.
-  return <main onClickCapture={e => { if (e.target.closest('a')) e.preventDefault() }}>
-    <Home />
+  const key = new URLSearchParams(location.search).get('page') || 'home'
+  const Screen = Object.hasOwn(screens, key) ? screens[key] : Home
+  return <main onClickCapture={e => { if (e.target.closest('a')) e.preventDefault() }} onSubmitCapture={e => e.preventDefault()}>
+    <nav aria-label="Páginas de vista previa" style={{display:'flex',gap:12,padding:12,flexWrap:'wrap'}}>
+      {Object.keys(screens).map(name => <button key={name} type="button" onClick={() => { location.search = '?page=' + name }}>{name}</button>)}
+    </nav>
+    <Screen />
   </main>
 }
 

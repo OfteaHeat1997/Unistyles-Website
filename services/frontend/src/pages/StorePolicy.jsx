@@ -5,7 +5,8 @@ import { getGeneralQuestionUrl } from '../utils/whatsapp'
 import './StoreInfo.css'
 
 export function ContactEmail() {
-  return <a href={'mailto:' + BUSINESS.email}>{BUSINESS.email}</a>
+  const { email } = useStoreContact()
+  return <a href={'mailto:' + email}>{email}</a>
 }
 
 export function Returns() {

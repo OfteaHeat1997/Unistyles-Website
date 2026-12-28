@@ -3,11 +3,10 @@ import { Link } from 'react-router-dom'
 import AnimatedLogo from './AnimatedLogo'
 import { useCategories } from '../hooks/useProducts'
 import { storeCategories } from './storeNavigation'
-import { BUSINESS } from '../config'
 import { getGeneralInquiryUrl } from '../utils/whatsapp'
 
 function Footer() {
-  const { phone, chat, email } = useStoreContact()
+  const { phone, chat, email, tagline, location, social, hours } = useStoreContact()
   const { data } = useCategories()
   const categories = storeCategories(data)
   return (
@@ -17,12 +16,12 @@ function Footer() {
           <Link to="/" aria-label="UniStyles home" className="logo logo-small">
             <AnimatedLogo variant="footer" />
           </Link>
-          <p>Lingerie, beauty and accessories in Curaçao.</p>
+          <p>{tagline}</p>
           <div className="footer-social">
-            <a href={BUSINESS.social.facebook} target="_blank" rel="noopener noreferrer" aria-label="Facebook"><i className="fab fa-facebook-f"></i></a>
-            <a href={BUSINESS.social.instagram} target="_blank" rel="noopener noreferrer" aria-label="Instagram"><i className="fab fa-instagram"></i></a>
+            <a href={social.facebook} target="_blank" rel="noopener noreferrer" aria-label="Facebook"><i className="fab fa-facebook-f"></i></a>
+            <a href={social.instagram} target="_blank" rel="noopener noreferrer" aria-label="Instagram"><i className="fab fa-instagram"></i></a>
             <a href={getGeneralInquiryUrl(chat)} target="_blank" rel="noopener noreferrer" aria-label="WhatsApp"><i className="fab fa-whatsapp"></i></a>
-            <a href={BUSINESS.social.tiktok} target="_blank" rel="noopener noreferrer" aria-label="TikTok"><i className="fab fa-tiktok"></i></a>
+            <a href={social.tiktok} target="_blank" rel="noopener noreferrer" aria-label="TikTok"><i className="fab fa-tiktok"></i></a>
           </div>
         </div>
         <div className="footer-links">
@@ -53,15 +52,15 @@ function Footer() {
         <div className="footer-links">
           <h4>Contact</h4>
           <ul>
-            <li>{BUSINESS.location}</li>
+            <li>{location}</li>
             <li><a href={`tel:${phone}`}>{phone}</a></li>
             <li><a href={`mailto:${encodeURIComponent(email).replace('%40','@')}`}>{email}</a></li>
           </ul>
           <h4 style={{marginTop: '20px'}}>Hours</h4>
           <ul>
-            <li>Mon-Fri: {BUSINESS.hours.weekdays}</li>
-            <li>Sat: {BUSINESS.hours.saturday}</li>
-            <li>Sun: {BUSINESS.hours.sunday}</li>
+            <li>Mon-Fri: {hours.weekdays}</li>
+            <li>Sat: {hours.saturday}</li>
+            <li>Sun: {hours.sunday}</li>
           </ul>
         </div>
       </div>
